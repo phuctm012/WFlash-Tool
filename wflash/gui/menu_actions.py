@@ -153,15 +153,15 @@ class MenuActionsMixin:
 
     # Switch Debugger (bench power and JTAG). The worker owns the TCP calls; each takes about 4 s.
     def power_cycle_ecu(self, *_args) -> None:
-        self._start_bench("power cycle", _power_cycle)
+        self._start_bench("power cycle", _power_cycle, "power")
 
     def connect_jtag(self, *_args) -> None:
-        self._start_bench("connect JTAG", partial(_switch_jtag, True))
+        self._start_bench("connect JTAG", partial(_switch_jtag, True), "jtag", "on")
 
     def disconnect_jtag(self, *_args) -> None:
-        self._start_bench("disconnect JTAG", partial(_switch_jtag, False))
+        self._start_bench("disconnect JTAG", partial(_switch_jtag, False), "jtag", "off")
 
-    def _start_bench(self, what: str, job) -> None:
+    def _start_bench(self, what: str, job, kind: str = "", result: str = "on") -> None:
         if self.flash_active() or self._closing or self.tools_busy():
             return  # never while a flash runs: power off during programming empties the flash
         if not self.settings.bench_enabled:
@@ -174,15 +174,40 @@ class MenuActionsMixin:
             return
         log.info("Switch Debugger: %s, %s, %s…", what, self.settings.bench_name,
                  ecu_label(self.settings.bench_ecu, self.settings.bench_name))
+        self._bench_pending = (kind, result)
         self._workers.start(
             f"{TOOLS_PREFIX}bench", partial(job, switch),
-            on_succeeded=self._on_bench_done, on_failed=self._on_tool_failed, on_finished=self._on_tool_finished,
+            on_succeeded=self._on_bench_done, on_failed=self._on_bench_failed, on_finished=self._on_tool_finished,
         )
+        self._show_bench_busy(kind)
         self._update_flash_controls()
 
+    def _show_bench_busy(self, kind: str) -> None:
+        note = getattr(self, "bench_note_power" if kind == "power" else "bench_note_jtag", None)
+        if note is not None and kind:
+            note("busy")
+
     def _on_bench_done(self, _key: str, text: str) -> None:
-        if not self._closing:
-            log.info("%s", text)
+        if self._closing:
+            return
+        log.info("%s", text)
+        kind, result = getattr(self, "_bench_pending", ("", ""))
+        if kind == "power":
+            self.bench_note_power("on")  # a power cycle always ends with the power on
+        elif kind == "jtag":
+            self.bench_note_jtag(result)
+
+    def _on_bench_failed(self, key: str, exc: BaseException) -> None:
+        if self._closing:
+            return
+        kind, _result = getattr(self, "_bench_pending", ("", ""))
+        if kind == "power":
+            self._bench_power = ("unknown", "", "", False)
+        elif kind == "jtag":
+            self._bench_jtag = ("unknown", "", "", False)
+        if kind and hasattr(self, "refresh_bench_strip"):
+            self.refresh_bench_strip()
+        self._on_tool_failed(key, exc)
 
     def _on_tool_failed(self, _key: str, exc: BaseException) -> None:
         if self._closing:

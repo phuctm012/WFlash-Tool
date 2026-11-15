@@ -67,10 +67,14 @@ def relay_name(power_via: str, relay: int) -> str:
     return f"USB relay {relay}" if power_via == USB_RELAY else f"relay {relay}"
 
 
-def polarity_text(bench: str) -> str:
+def wiring_text(bench: str, ecu: int) -> str:
+    """Setting tab, Wiring: where this ECU's JTAG and power go (mockup artboard 15)."""
+    port, relay = ecus_of(bench).get(ecu, ecus_of(bench)[DEFAULT_ECU])
     if power_of(bench) == USB_RELAY:
-        return "USB relay on = power on"
-    return "Relay off = power on"
+        power = f"USB relay {relay} (relay on = power on)"
+    else:
+        power = f"Switch Debugger relay {relay} (relay off = power on)"
+    return f"JTAG: Switch Debugger CH-{port}  ·  Power: {power}"
 DEFAULT_BENCH = "Bench 2"
 DEFAULT_ECU = 1
 

@@ -206,10 +206,10 @@ figcaption { color: var(--muted); font-size: 13px; margin-top: 8px; text-align: 
           <div class="row"><span>Instance</span><span class="fld">SUZ_7G5_M7.xjrf (5315)</span><span class="btn">Refresh</span></div>
           <div class="row wide"><span>After flash</span><span>☑ Reset target &nbsp; ☐ Run after reset &nbsp; ☐ Verify samples</span></div>
         </div>
-        <div class="grp" style="margin-bottom:0"><b class="t">Bench power (Switch Debugger)</b>
-          <div class="row wide"><span></span><span>☑ Control JTAG and ECU power through Switch Debugger</span></div>
-          <div class="row wide"><span>Bench</span><span class="fld">Bench 2 (ECU 0: CH-C + relay 1, ECU 1: CH-D + relay 2)</span></div>
-          <div class="row wide"><span>ECU</span><span class="fld">ECU 1 (CH-D, relay 2)</span></div>
+        <div class="grp" style="margin-bottom:0"><b class="t">Bench power and JTAG</b>
+          <div class="row wide"><span></span><span>☑ Control JTAG and ECU power from WFlash</span></div>
+          <div class="row wide"><span>Bench</span><span class="fld">Bench 2</span><span>ECU</span><span class="fld">ECU 1</span></div>
+          <div class="row wide"><span>Wiring</span><span>JTAG: Switch Debugger CH-D · Power: Switch Debugger relay 2 (relay off = power on)</span></div>
         </div>
       </div>
     </div>
@@ -221,7 +221,7 @@ figcaption { color: var(--muted); font-size: 13px; margin-top: 8px; text-align: 
     <li>Choose <span class="ui">Tools → Test GitLab connection</span>. The Information panel should say the connection works.</li>
     <li>Under <span class="ui">winIDEA</span>, pick your workspace in <span class="ui">Instance</span> (<span class="ui">Refresh</span> if winIDEA was started later).</li>
     <li>Leave <span class="ui">Reset target</span> on. <span class="ui">Verify samples</span> reads parts of the flash back after programming; it adds about 3 minutes.</li>
-    <li>Optional, on a bench with the Switch Debugger box: tick <span class="ui">Control JTAG and ECU power through Switch Debugger</span> then choose your <span class="ui">Bench</span> and <span class="ui">ECU</span>. Bench 2: ECU 0 = CH-C and relay 1, ECU 1 = CH-D and relay 2. Bench 3 and Bench 5: ECU 0 = CH-A and relay 1, ECU 1 = CH-B and relay 2. Bench 1 and Bench 4: JTAG on CH-A / CH-B of Switch Debugger, power on relay 1 / relay 2 of the USB relay board (USB Relay Control may stay open). Switch Debugger must be running with its TCP/IP service started at 127.11.0.1, port 1101. A power cycle keeps the power off 1 s and waits 1 s after power on. WFlash only switches the port and the relay of that ECU, and never while a flash runs.</li>
+    <li>Optional, on a bench with the Switch Debugger box: tick <span class="ui">Control JTAG and ECU power through Switch Debugger</span> then choose your <span class="ui">Bench</span> and <span class="ui">ECU</span>. Bench 2: ECU 0 = CH-C and relay 1, ECU 1 = CH-D and relay 2. Bench 3 and Bench 5: ECU 0 = CH-A and relay 1, ECU 1 = CH-B and relay 2. Bench 1 and Bench 4: JTAG on CH-A / CH-B of Switch Debugger, power on relay 1 / relay 2 of the USB relay board (USB Relay Control may stay open). Switch Debugger must be running with its TCP/IP service started at 127.11.0.1, port 1101. A power cycle keeps the power off 1 s and waits 1 s after power on. The <span class="ui">Wiring</span> line shows where this ECU's JTAG and power go. When it is on, a bench strip appears on the Flash tab under the Flash button: the bench and ECU, the power and JTAG state, <span class="ui">Power-cycle ECU</span> and a <span class="ui">JTAG</span> menu. On Bench 2, 3 and 5 the state is the last command WFlash sent (Switch Debugger cannot report its state: “not read back”); on Bench 1 and 4 the power is read from the USB relay board. WFlash only switches the port and the relay of that ECU, and never while a flash runs.</li>
   </ol>
 </section>
 

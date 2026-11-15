@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
     QMenu, QMenuBar, QPlainTextEdit, QProgressBar,
     QPushButton, QRadioButton, QScrollArea, QSizePolicy,
     QSpacerItem, QStatusBar, QTabWidget, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget)
+    QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
 class Ui_MainWindow(object):
     def setupUi(self, MainWindow):
@@ -114,6 +114,71 @@ class Ui_MainWindow(object):
 
 
         self.verticalLayout_main.addLayout(self.horizontalLayout_flashHeader)
+
+        self.frame_bench = QFrame(self.centralWidget_main)
+        self.frame_bench.setObjectName(u"frame_bench")
+        self.frame_bench.setVisible(False)
+        self.frame_bench.setFrameShape(QFrame.Shape.StyledPanel)
+        self.horizontalLayout_bench = QHBoxLayout(self.frame_bench)
+        self.horizontalLayout_bench.setSpacing(10)
+        self.horizontalLayout_bench.setObjectName(u"horizontalLayout_bench")
+        self.horizontalLayout_bench.setContentsMargins(10, 4, 6, 4)
+        self.label_benchStripName = QLabel(self.frame_bench)
+        self.label_benchStripName.setObjectName(u"label_benchStripName")
+
+        self.horizontalLayout_bench.addWidget(self.label_benchStripName)
+
+        self.line_benchPower = QFrame(self.frame_bench)
+        self.line_benchPower.setObjectName(u"line_benchPower")
+        self.line_benchPower.setFrameShape(QFrame.Shape.VLine)
+        self.line_benchPower.setFrameShadow(QFrame.Shadow.Sunken)
+
+        self.horizontalLayout_bench.addWidget(self.line_benchPower)
+
+        self.label_benchPowerDot = QLabel(self.frame_bench)
+        self.label_benchPowerDot.setObjectName(u"label_benchPowerDot")
+
+        self.horizontalLayout_bench.addWidget(self.label_benchPowerDot)
+
+        self.label_benchPower = QLabel(self.frame_bench)
+        self.label_benchPower.setObjectName(u"label_benchPower")
+
+        self.horizontalLayout_bench.addWidget(self.label_benchPower)
+
+        self.line_benchJtag = QFrame(self.frame_bench)
+        self.line_benchJtag.setObjectName(u"line_benchJtag")
+        self.line_benchJtag.setFrameShape(QFrame.Shape.VLine)
+        self.line_benchJtag.setFrameShadow(QFrame.Shadow.Sunken)
+
+        self.horizontalLayout_bench.addWidget(self.line_benchJtag)
+
+        self.label_benchJtagDot = QLabel(self.frame_bench)
+        self.label_benchJtagDot.setObjectName(u"label_benchJtagDot")
+
+        self.horizontalLayout_bench.addWidget(self.label_benchJtagDot)
+
+        self.label_benchJtag = QLabel(self.frame_bench)
+        self.label_benchJtag.setObjectName(u"label_benchJtag")
+
+        self.horizontalLayout_bench.addWidget(self.label_benchJtag)
+
+        self.horizontalSpacer_bench = QSpacerItem(20, 10, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.horizontalLayout_bench.addItem(self.horizontalSpacer_bench)
+
+        self.pushButton_benchPowerCycle = QPushButton(self.frame_bench)
+        self.pushButton_benchPowerCycle.setObjectName(u"pushButton_benchPowerCycle")
+
+        self.horizontalLayout_bench.addWidget(self.pushButton_benchPowerCycle)
+
+        self.toolButton_benchJtag = QToolButton(self.frame_bench)
+        self.toolButton_benchJtag.setObjectName(u"toolButton_benchJtag")
+        self.toolButton_benchJtag.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+
+        self.horizontalLayout_bench.addWidget(self.toolButton_benchJtag)
+
+
+        self.verticalLayout_main.addWidget(self.frame_bench)
 
         self.label_rollbackWarning = QLabel(self.centralWidget_main)
         self.label_rollbackWarning.setObjectName(u"label_rollbackWarning")
@@ -904,45 +969,36 @@ class Ui_MainWindow(object):
         self.comboBox_benchName.addItem("")
         self.comboBox_benchName.addItem("")
         self.comboBox_benchName.setObjectName(u"comboBox_benchName")
+        self.comboBox_benchName.setMinimumSize(QSize(160, 0))
 
         self.gridLayout_bench.addWidget(self.comboBox_benchName, 1, 1, 1, 1)
 
-        self.label_benchPolarity = QLabel(self.groupBox_bench)
-        self.label_benchPolarity.setObjectName(u"label_benchPolarity")
-
-        self.gridLayout_bench.addWidget(self.label_benchPolarity, 1, 2, 1, 1)
-
         self.label_benchEcu = QLabel(self.groupBox_bench)
         self.label_benchEcu.setObjectName(u"label_benchEcu")
+        self.label_benchEcu.setAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
 
-        self.gridLayout_bench.addWidget(self.label_benchEcu, 2, 0, 1, 1)
+        self.gridLayout_bench.addWidget(self.label_benchEcu, 1, 2, 1, 1)
 
         self.comboBox_benchEcu = QComboBox(self.groupBox_bench)
         self.comboBox_benchEcu.addItem("")
         self.comboBox_benchEcu.addItem("")
         self.comboBox_benchEcu.setObjectName(u"comboBox_benchEcu")
+        self.comboBox_benchEcu.setMinimumSize(QSize(160, 0))
 
-        self.gridLayout_bench.addWidget(self.comboBox_benchEcu, 2, 1, 1, 1)
+        self.gridLayout_bench.addWidget(self.comboBox_benchEcu, 1, 3, 1, 1)
 
-        self.label_benchEcuNote = QLabel(self.groupBox_bench)
-        self.label_benchEcuNote.setObjectName(u"label_benchEcuNote")
+        self.label_benchWiringTitle = QLabel(self.groupBox_bench)
+        self.label_benchWiringTitle.setObjectName(u"label_benchWiringTitle")
 
-        self.gridLayout_bench.addWidget(self.label_benchEcuNote, 2, 2, 1, 1)
+        self.gridLayout_bench.addWidget(self.label_benchWiringTitle, 2, 0, 1, 1)
 
-        self.label_benchHint = QLabel(self.groupBox_bench)
-        self.label_benchHint.setObjectName(u"label_benchHint")
-        self.label_benchHint.setWordWrap(True)
+        self.label_benchWiring = QLabel(self.groupBox_bench)
+        self.label_benchWiring.setObjectName(u"label_benchWiring")
+        self.label_benchWiring.setWordWrap(True)
 
-        self.gridLayout_bench.addWidget(self.label_benchHint, 3, 0, 1, 4)
+        self.gridLayout_bench.addWidget(self.label_benchWiring, 2, 1, 1, 4)
 
-        self.label_benchUsbNote = QLabel(self.groupBox_bench)
-        self.label_benchUsbNote.setObjectName(u"label_benchUsbNote")
-        self.label_benchUsbNote.setWordWrap(True)
-
-        self.gridLayout_bench.addWidget(self.label_benchUsbNote, 4, 0, 1, 4)
-
-        self.gridLayout_bench.setColumnStretch(1, 1)
-        self.gridLayout_bench.setColumnStretch(3, 1)
+        self.gridLayout_bench.setColumnStretch(4, 1)
 
         self.verticalLayout_settingScroll.addWidget(self.groupBox_bench)
 
@@ -1000,8 +1056,8 @@ class Ui_MainWindow(object):
 
         self.verticalLayout_main.addWidget(self.tabWidget_output)
 
-        self.verticalLayout_main.setStretch(4, 5)
-        self.verticalLayout_main.setStretch(5, 2)
+        self.verticalLayout_main.setStretch(5, 5)
+        self.verticalLayout_main.setStretch(6, 2)
         MainWindow.setCentralWidget(self.centralWidget_main)
         self.menuBar_main = QMenuBar(MainWindow)
         self.menuBar_main.setObjectName(u"menuBar_main")
@@ -1106,6 +1162,13 @@ class Ui_MainWindow(object):
         self.pushButton_flash.setProperty(u"state", QCoreApplication.translate("MainWindow", u"idle", None))
         self.label_flashStats.setText(QCoreApplication.translate("MainWindow", u"ETA: -- | Speed: --", None))
         self.label_step.setText(QCoreApplication.translate("MainWindow", u"Step: Idle", None))
+        self.label_benchStripName.setText(QCoreApplication.translate("MainWindow", u"Bench 2 \u00b7 ECU 1", None))
+        self.label_benchPowerDot.setText(QCoreApplication.translate("MainWindow", u"\u25cf", None))
+        self.label_benchPower.setText(QCoreApplication.translate("MainWindow", u"Power unknown", None))
+        self.label_benchJtagDot.setText(QCoreApplication.translate("MainWindow", u"\u25cf", None))
+        self.label_benchJtag.setText(QCoreApplication.translate("MainWindow", u"JTAG unknown", None))
+        self.pushButton_benchPowerCycle.setText(QCoreApplication.translate("MainWindow", u"Power-cycle ECU", None))
+        self.toolButton_benchJtag.setText(QCoreApplication.translate("MainWindow", u"JTAG", None))
         self.label_rollbackWarning.setText(QCoreApplication.translate("MainWindow", u"ROLLBACK FAILED \u2014 the winIDEA workspace may still point to the new files. Check the download and symbol file list in winIDEA before flashing again.", None))
         self.label_summaryHeader.setText(QCoreApplication.translate("MainWindow", u"Firmware to flash", None))
         self.label_summaryApp.setText("")
@@ -1220,22 +1283,22 @@ class Ui_MainWindow(object):
         self.checkBox_verifyFlash.setToolTip(QCoreApplication.translate("MainWindow", u"Read samples of the flash back and compare them with the files. Adds about 3 minutes.", None))
 #endif // QT_CONFIG(tooltip)
         self.groupBox_bench.setTitle(QCoreApplication.translate("MainWindow", u"Bench power and JTAG", None))
-        self.checkBox_benchEnabled.setText(QCoreApplication.translate("MainWindow", u"Control JTAG (Switch Debugger) and ECU power (Switch Debugger or USB relay)", None))
+#if QT_CONFIG(tooltip)
+        self.checkBox_benchEnabled.setToolTip(QCoreApplication.translate("MainWindow", u"WFlash switches only this ECU's JTAG port and power relay, and never while a flash runs. A power cycle keeps the power off 1 s and waits 1 s after power on. With this on, Flash power-cycles the ECU instead of resetting it. The controls are on the Flash tab and in Tools.", None))
+#endif // QT_CONFIG(tooltip)
+        self.checkBox_benchEnabled.setText(QCoreApplication.translate("MainWindow", u"Control JTAG and ECU power from WFlash", None))
         self.label_benchName.setText(QCoreApplication.translate("MainWindow", u"Bench", None))
-        self.comboBox_benchName.setItemText(0, QCoreApplication.translate("MainWindow", u"Bench 1 (ECU 0: CH-A + USB relay 1, ECU 1: CH-B + USB relay 2)", None))
-        self.comboBox_benchName.setItemText(1, QCoreApplication.translate("MainWindow", u"Bench 2 (ECU 0: CH-C + relay 1, ECU 1: CH-D + relay 2)", None))
-        self.comboBox_benchName.setItemText(2, QCoreApplication.translate("MainWindow", u"Bench 3 (ECU 0: CH-A + relay 1, ECU 1: CH-B + relay 2)", None))
-        self.comboBox_benchName.setItemText(3, QCoreApplication.translate("MainWindow", u"Bench 4 (ECU 0: CH-A + USB relay 1, ECU 1: CH-B + USB relay 2)", None))
-        self.comboBox_benchName.setItemText(4, QCoreApplication.translate("MainWindow", u"Bench 5 (ECU 0: CH-A + relay 1, ECU 1: CH-B + relay 2)", None))
+        self.comboBox_benchName.setItemText(0, QCoreApplication.translate("MainWindow", u"Bench 1", None))
+        self.comboBox_benchName.setItemText(1, QCoreApplication.translate("MainWindow", u"Bench 2", None))
+        self.comboBox_benchName.setItemText(2, QCoreApplication.translate("MainWindow", u"Bench 3", None))
+        self.comboBox_benchName.setItemText(3, QCoreApplication.translate("MainWindow", u"Bench 4", None))
+        self.comboBox_benchName.setItemText(4, QCoreApplication.translate("MainWindow", u"Bench 5", None))
 
-        self.label_benchPolarity.setText(QCoreApplication.translate("MainWindow", u"Relay off = power on", None))
         self.label_benchEcu.setText(QCoreApplication.translate("MainWindow", u"ECU", None))
-        self.comboBox_benchEcu.setItemText(0, QCoreApplication.translate("MainWindow", u"ECU 0 (CH-C, relay 1)", None))
-        self.comboBox_benchEcu.setItemText(1, QCoreApplication.translate("MainWindow", u"ECU 1 (CH-D, relay 2)", None))
+        self.comboBox_benchEcu.setItemText(0, QCoreApplication.translate("MainWindow", u"ECU 0", None))
+        self.comboBox_benchEcu.setItemText(1, QCoreApplication.translate("MainWindow", u"ECU 1", None))
 
-        self.label_benchEcuNote.setText(QCoreApplication.translate("MainWindow", u"The ECU list follows the bench", None))
-        self.label_benchHint.setText(QCoreApplication.translate("MainWindow", u"Used by Tools \u203a Power-cycle ECU, Connect JTAG and Disconnect JTAG, and by Flash: before programming, WFlash power-cycles this ECU unless it was just powered on (instead of a reset). The power stays off 1 s and WFlash waits 1 s after power on. Never during programming: cutting the power then leaves the flash empty. Only the port and the relay of this ECU are switched.", None))
-        self.label_benchUsbNote.setText(QCoreApplication.translate("MainWindow", u"Bench 1 and 4: JTAG through Switch Debugger (CH-A / CH-B), power through the USB relay board. USB Relay Control can stay open; WFlash reads the relays back after each switch.", None))
+        self.label_benchWiringTitle.setText(QCoreApplication.translate("MainWindow", u"Wiring", None))
         self.tabWidget_main.setTabText(self.tabWidget_main.indexOf(self.tab_setting), QCoreApplication.translate("MainWindow", u"Setting", None))
         self.pushButton_copyLog.setText(QCoreApplication.translate("MainWindow", u"Copy", None))
         self.pushButton_clearLog.setText(QCoreApplication.translate("MainWindow", u"Clear", None))

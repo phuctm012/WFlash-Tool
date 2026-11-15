@@ -14,7 +14,7 @@
    <string>WFlash</string>
   </property>
   <widget class="QWidget" name="centralWidget_main">
-   <layout class="QVBoxLayout" name="verticalLayout_main" stretch="0,0,0,0,5,2">
+   <layout class="QVBoxLayout" name="verticalLayout_main" stretch="0,0,0,0,0,5,2">
     <item>
      <layout class="QHBoxLayout" name="horizontalLayout_flashHeader">
       <item>
@@ -96,6 +96,112 @@
        </layout>
       </item>
      </layout>
+    </item>
+    <item>
+     <widget class="QFrame" name="frame_bench">
+      <property name="visible">
+       <bool>false</bool>
+      </property>
+      <property name="frameShape">
+       <enum>QFrame::Shape::StyledPanel</enum>
+      </property>
+      <layout class="QHBoxLayout" name="horizontalLayout_bench">
+       <property name="spacing">
+        <number>10</number>
+       </property>
+       <property name="leftMargin">
+        <number>10</number>
+       </property>
+       <property name="topMargin">
+        <number>4</number>
+       </property>
+       <property name="rightMargin">
+        <number>6</number>
+       </property>
+       <property name="bottomMargin">
+        <number>4</number>
+       </property>
+       <item>
+        <widget class="QLabel" name="label_benchStripName">
+         <property name="text">
+          <string>Bench 2 · ECU 1</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="Line" name="line_benchPower">
+         <property name="orientation">
+          <enum>Qt::Orientation::Vertical</enum>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="label_benchPowerDot">
+         <property name="text">
+          <string>●</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="label_benchPower">
+         <property name="text">
+          <string>Power unknown</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="Line" name="line_benchJtag">
+         <property name="orientation">
+          <enum>Qt::Orientation::Vertical</enum>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="label_benchJtagDot">
+         <property name="text">
+          <string>●</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="label_benchJtag">
+         <property name="text">
+          <string>JTAG unknown</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="horizontalSpacer_bench">
+         <property name="orientation">
+          <enum>Qt::Orientation::Horizontal</enum>
+         </property>
+         <property name="sizeHint" stdset="0">
+          <size>
+           <width>20</width>
+           <height>10</height>
+          </size>
+         </property>
+        </spacer>
+       </item>
+       <item>
+        <widget class="QPushButton" name="pushButton_benchPowerCycle">
+         <property name="text">
+          <string>Power-cycle ECU</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="toolButton_benchJtag">
+         <property name="text">
+          <string>JTAG</string>
+         </property>
+         <property name="popupMode">
+          <enum>QToolButton::ToolButtonPopupMode::InstantPopup</enum>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
     </item>
     <item>
      <widget class="QLabel" name="label_rollbackWarning">
@@ -1429,7 +1535,7 @@
               <property name="title">
                <string>Bench power and JTAG</string>
               </property>
-              <layout class="QGridLayout" name="gridLayout_bench" columnstretch="0,1,0,1">
+              <layout class="QGridLayout" name="gridLayout_bench" columnstretch="0,0,0,0,1">
                <property name="horizontalSpacing">
                 <number>10</number>
                </property>
@@ -1438,8 +1544,11 @@
                </property>
                <item row="0" column="0" colspan="4">
                 <widget class="QCheckBox" name="checkBox_benchEnabled">
+                 <property name="toolTip">
+                  <string>WFlash switches only this ECU's JTAG port and power relay, and never while a flash runs. A power cycle keeps the power off 1 s and waits 1 s after power on. With this on, Flash power-cycles the ECU instead of resetting it. The controls are on the Flash tab and in Tools.</string>
+                 </property>
                  <property name="text">
-                  <string>Control JTAG (Switch Debugger) and ECU power (Switch Debugger or USB relay)</string>
+                  <string>Control JTAG and ECU power from WFlash</string>
                  </property>
                 </widget>
                </item>
@@ -1452,83 +1561,78 @@
                </item>
                <item row="1" column="1">
                 <widget class="QComboBox" name="comboBox_benchName">
+                 <property name="minimumSize">
+                  <size>
+                   <width>160</width>
+                   <height>0</height>
+                  </size>
+                 </property>
                  <item>
                   <property name="text">
-                   <string>Bench 1 (ECU 0: CH-A + USB relay 1, ECU 1: CH-B + USB relay 2)</string>
+                   <string>Bench 1</string>
                   </property>
                  </item>
                  <item>
                   <property name="text">
-                   <string>Bench 2 (ECU 0: CH-C + relay 1, ECU 1: CH-D + relay 2)</string>
+                   <string>Bench 2</string>
                   </property>
                  </item>
                  <item>
                   <property name="text">
-                   <string>Bench 3 (ECU 0: CH-A + relay 1, ECU 1: CH-B + relay 2)</string>
+                   <string>Bench 3</string>
                   </property>
                  </item>
                  <item>
                   <property name="text">
-                   <string>Bench 4 (ECU 0: CH-A + USB relay 1, ECU 1: CH-B + USB relay 2)</string>
+                   <string>Bench 4</string>
                   </property>
                  </item>
                  <item>
                   <property name="text">
-                   <string>Bench 5 (ECU 0: CH-A + relay 1, ECU 1: CH-B + relay 2)</string>
+                   <string>Bench 5</string>
                   </property>
                  </item>
                 </widget>
                </item>
                <item row="1" column="2">
-                <widget class="QLabel" name="label_benchPolarity">
-                 <property name="text">
-                  <string>Relay off = power on</string>
-                 </property>
-                </widget>
-               </item>
-               <item row="2" column="0">
                 <widget class="QLabel" name="label_benchEcu">
                  <property name="text">
                   <string>ECU</string>
                  </property>
+                 <property name="alignment">
+                  <set>Qt::AlignmentFlag::AlignRight|Qt::AlignmentFlag::AlignVCenter</set>
+                 </property>
                 </widget>
                </item>
-               <item row="2" column="1">
+               <item row="1" column="3">
                 <widget class="QComboBox" name="comboBox_benchEcu">
+                 <property name="minimumSize">
+                  <size>
+                   <width>160</width>
+                   <height>0</height>
+                  </size>
+                 </property>
                  <item>
                   <property name="text">
-                   <string>ECU 0 (CH-C, relay 1)</string>
+                   <string>ECU 0</string>
                   </property>
                  </item>
                  <item>
                   <property name="text">
-                   <string>ECU 1 (CH-D, relay 2)</string>
+                   <string>ECU 1</string>
                   </property>
                  </item>
                 </widget>
                </item>
-               <item row="2" column="2">
-                <widget class="QLabel" name="label_benchEcuNote">
+               <item row="2" column="0">
+                <widget class="QLabel" name="label_benchWiringTitle">
                  <property name="text">
-                  <string>The ECU list follows the bench</string>
+                  <string>Wiring</string>
                  </property>
                 </widget>
                </item>
-               <item row="3" column="0" colspan="4">
-                <widget class="QLabel" name="label_benchHint">
-                 <property name="text">
-                  <string>Used by Tools › Power-cycle ECU, Connect JTAG and Disconnect JTAG, and by Flash: before programming, WFlash power-cycles this ECU unless it was just powered on (instead of a reset). The power stays off 1 s and WFlash waits 1 s after power on. Never during programming: cutting the power then leaves the flash empty. Only the port and the relay of this ECU are switched.</string>
-                 </property>
-                 <property name="wordWrap">
-                  <bool>true</bool>
-                 </property>
-                </widget>
-               </item>
-               <item row="4" column="0" colspan="4">
-                <widget class="QLabel" name="label_benchUsbNote">
-                 <property name="text">
-                  <string>Bench 1 and 4: JTAG through Switch Debugger (CH-A / CH-B), power through the USB relay board. USB Relay Control can stay open; WFlash reads the relays back after each switch.</string>
-                 </property>
+               <item row="2" column="1" colspan="4">
+                <widget class="QLabel" name="label_benchWiring">
                  <property name="wordWrap">
                   <bool>true</bool>
                  </property>
