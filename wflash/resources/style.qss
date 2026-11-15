@@ -259,3 +259,49 @@ QScrollArea#scrollArea_flashPanel, QWidget#scrollAreaWidgetContents_flashPanel,
 QScrollArea#scrollArea_gitlab, QWidget#scrollAreaWidgetContents_gitlab {
     background: transparent;
 }
+
+/* Bench strip on the Flash tab (mockup artboard 16). Dots: state on / off / busy / unknown. */
+QFrame#frame_bench {
+    background-color: #ffffff;
+    border: 1px solid #1f9488;
+    border-radius: 6px;
+}
+QLabel#label_benchStripName {
+    color: #0f6b63;
+    font-weight: 600;
+}
+QLabel#label_benchPowerDot, QLabel#label_benchJtagDot {
+    font-size: 16px;
+    color: #9aa4b2;
+}
+QLabel#label_benchPowerDot[state="on"], QLabel#label_benchJtagDot[state="on"] {
+    color: #3f8f5f;
+}
+QLabel#label_benchPowerDot[state="off"], QLabel#label_benchJtagDot[state="off"] {
+    color: #b23b3b;
+}
+QLabel#label_benchPowerDot[state="busy"], QLabel#label_benchJtagDot[state="busy"] {
+    color: #c77700;
+}
+QToolButton#toolButton_benchJtag {
+    background-color: #ffffff;
+    border: 1px solid #1f9488;
+    border-radius: 6px;
+    color: #0f6b63;
+    padding: 6px 26px 6px 14px;
+}
+QToolButton#toolButton_benchJtag:hover {
+    background-color: #e7f3f1;
+}
+QToolButton#toolButton_benchJtag:pressed {
+    background-color: #e3eceb;
+}
+QToolButton#toolButton_benchJtag:disabled {
+    border-color: #d7dde5;
+    color: #9aa4b2;
+}
+QToolButton#toolButton_benchJtag::menu-indicator {
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    right: 8px;
+}

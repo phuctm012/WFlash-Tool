@@ -14,14 +14,14 @@ from PySide6.QtCore import QByteArray, QEvent, QThreadPool
 from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QMainWindow, QMessageBox
 
 from wflash import APP_AUTHOR, DISPLAY_VERSION
-from wflash.core.bench_switch import (BENCHES, DEFAULT_BENCH, DEFAULT_ECU, USB_RELAY, ecu_label, ecus_of, polarity_text,
-                                      power_of)
+from wflash.core.bench_switch import BENCHES, DEFAULT_BENCH, DEFAULT_ECU, ecu_label, ecus_of, wiring_text
 from wflash.core.debug_bundle import DebugContext
 from wflash.core.errors import CancelledError, ProfileError, WFlashError
 from wflash.core.logging_setup import get_logger, redact, register_secret
 from wflash.core.profile import Profile, list_profiles, load_profile
 from wflash.core.settings import AppSettings, default_cache_dir, get_token, set_token
 from wflash.core.winidea_adapter import WinIDEAAdapter
+from wflash.gui.bench_strip import BenchStripMixin
 from wflash.gui.flash_mixin import FlashMixin
 from wflash.gui.gitlab_dialog import WORKER_PREFIX, ClientFactory, GitlabDialog, default_client_factory
 from wflash.gui.gitlab_tab import GitlabTabMixin
@@ -39,7 +39,8 @@ log = get_logger("ui")
 CLOSE_TIMEOUT_S = 15.0
 
 
-class MainWindow(GitlabTabMixin, MappingTableMixin, FlashMixin, LogPanelMixin, MenuActionsMixin, QMainWindow):
+class MainWindow(GitlabTabMixin, MappingTableMixin, FlashMixin, LogPanelMixin, MenuActionsMixin, BenchStripMixin,
+                 QMainWindow):
     def __init__(
         self,
         settings: AppSettings,
@@ -79,6 +80,7 @@ class MainWindow(GitlabTabMixin, MappingTableMixin, FlashMixin, LogPanelMixin, M
         self.ui.pushButton_reloadProfiles.clicked.connect(self.reload_profiles)
         self.ui.pushButton_loadFromGitlab.clicked.connect(self.open_gitlab_dialog)
         self._init_setting_tab()
+        self._init_bench_strip()
 
         self._restore_window()
         self.reload_profiles()
@@ -151,11 +153,9 @@ class MainWindow(GitlabTabMixin, MappingTableMixin, FlashMixin, LogPanelMixin, M
         ui.comboBox_benchEcu.currentIndexChanged.connect(self._on_bench_edited)
 
     def _fill_bench_ecus(self, bench: str) -> None:
-        combo = self.ui.comboBox_benchEcu
-        for ecu in sorted(ecus_of(bench)):
-            combo.setItemText(ecu, ecu_label(ecu, bench))
-        self.ui.label_benchPolarity.setText(polarity_text(bench))
-        self.ui.label_benchUsbNote.setVisible(power_of(bench) == USB_RELAY)
+        """The ECU items are fixed ("ECU 0", "ECU 1"); the Wiring line follows the bench and ECU."""
+        ecu = self.settings.bench_ecu  # the combo may not show the saved ECU yet at start-up
+        self.ui.label_benchWiring.setText(wiring_text(bench, ecu if ecu in ecus_of(bench) else DEFAULT_ECU))
 
     def _on_bench_edited(self, *_args) -> None:
         ui = self.ui
@@ -168,8 +168,12 @@ class MainWindow(GitlabTabMixin, MappingTableMixin, FlashMixin, LogPanelMixin, M
         if (s.bench_name, s.bench_ecu, s.bench_enabled) == before:
             return
         self._save_settings()
+        if (s.bench_name, s.bench_ecu) != before[:2]:
+            self.bench_forget()  # what was sent to the old ECU says nothing about this one
         if s.bench_enabled:
-            log.info("Switch Debugger: %s, %s", s.bench_name, ecu_label(s.bench_ecu, s.bench_name))
+            log.info("Bench control: %s, %s", s.bench_name, ecu_label(s.bench_ecu, s.bench_name))
+            self.read_bench_power()
+        self.refresh_bench_strip()
         self._update_flash_controls()
 
     def _setting_error(self, text: str) -> None:

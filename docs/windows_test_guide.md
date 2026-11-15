@@ -867,3 +867,14 @@ Build lại exe (hoặc chạy bằng Python 3.12 có `isystem.connect` 9.26.11)
 2. Sau khi Done: mở Hardware → Winbond W25Q64JW SPI trong winIDEA, xem dòng FFI có trỏ tới file trong thư mục cache của WFlash không.
 
 Gửi lại: debug bundle.
+
+## Vòng 23: dải bench trên tab Flash
+
+Không ghi flash. Build lại exe (hoặc `python main.py`) từ `main`.
+
+1. Setting: nhóm "Bench power and JTAG" chỉ còn ô tick, Bench + ECU trên một dòng và dòng Wiring. Rê chuột lên ô tick: tooltip ghi các lưu ý an toàn.
+2. Tick ô: tab Flash có dải dưới nút Flash, `Bench 2 · ECU 1 | ● Power unknown | ● JTAG unknown | [Power-cycle ECU] [JTAG ▾]`.
+3. Bấm Power-cycle ECU trên dải: chấm nguồn vàng trong lúc chạy, rồi xanh "Power on (sent HH:MM, not read back)".
+4. JTAG ▾ → Disconnect JTAG: chấm JTAG đỏ "JTAG disconnected"; Connect JTAG: xanh "JTAG CH-D connected".
+5. Trên Bench 1 hoặc 4: chọn bench đó; chấm nguồn phải thành "Power on (read HH:MM)" sau khoảng 1 s.
+6. Bấm Flash: các nút của dải bị khoá trong lúc flash.

@@ -2100,3 +2100,24 @@ Bench 1 (winIDEA 9.21.324, workspace `DD_05_02_01`) báo `Cannot resolve path: U
 ### Đã kiểm tra
 
 - Trên macOS: bộ test đầy đủ, test threading, stress test, app mở được. Chưa chạy trên Bench 1: đó là Vòng 22.
+
+## Phase 4.10: thiết kế lại phần Bench power and JTAG (cấu hình ở Setting, điều khiển ở tab Flash)
+
+Người dùng muốn thiết kế lại phần này. Ba hướng được đưa ra: dọn gọn trong Setting (A), cấu hình ở Setting và điều khiển ở tab Flash (B), một tab Bench riêng (C). Người dùng chọn B kèm phần dọn gọn của A. Mockup artboard 15 (Setting) và 16 (dải bench trên tab Flash) được duyệt trước khi làm; dòng "Controls are on the Flash tab…" bị bỏ theo ý người dùng, các lưu ý an toàn chuyển vào tooltip của ô tick và user guide.
+
+### Thay đổi
+
+- **`wflash/gui/main_window.ui`**: nhóm Setting còn ô tick "Control JTAG and ECU power from WFlash" (tooltip ghi lưu ý an toàn), Bench và ECU trên một dòng (tên ngắn, ô hẹp), dòng `label_benchWiring`; bỏ `label_benchPolarity`, `label_benchEcuNote`, `label_benchHint`, `label_benchUsbNote`. Thêm `frame_bench` giữa đầu trang Flash và các tab: tên bench · ECU, chấm và chữ trạng thái nguồn và JTAG, `pushButton_benchPowerCycle`, `toolButton_benchJtag` (menu dùng lại `action_jtagConnect`/`action_jtagDisconnect`). `ui_main_window.py` sinh lại.
+- **`wflash/gui/bench_strip.py`** (mới, mixin): trạng thái nguồn/JTAG; Switch Debugger: lệnh gửi gần nhất kèm giờ và "not read back"; USB relay (Bench 1, 4): đọc bo relay trên worker `tools-bench-read` khi bật hoặc đổi bench, ghi "read". Đổi bench/ECU thì quên trạng thái cũ.
+- **`wflash/gui/menu_actions.py`**: lệnh bench báo trạng thái "đang chạy", xong thì cập nhật dải; lỗi thì về "unknown".
+- **`wflash/gui/flash_mixin.py`**: khoá nút của dải trong lúc flash; flash có tắt/bật nguồn thì dải ghi "Power on".
+- **`wflash/gui/main_window.py`**: dòng Wiring theo bench và ECU (lấy ECU từ setting, vì lúc khởi động ô ECU chưa hiện giá trị đã lưu: lỗi bắt được bằng test).
+- **`wflash/core/bench_switch.py`**: `wiring_text` thay `polarity_text`.
+- **`wflash/resources/style.qss`**, **`style_dark.qss`**: khung dải, màu chấm theo state (on/off/busy/unknown) lấy từ token của theme, nút JTAG.
+- **Tài liệu**: `CLAUDE.md`, `user_guide.html`, `docs/windows_test_guide.md` (Vòng 23).
+- **Test**: Setting (tên bench ngắn, ECU 0/1, Wiring theo bench và ECU, lưu ngay), dải (ẩn khi tắt, menu JTAG, Power-cycle cập nhật "sent … not read back", JTAG connected/disconnected, lệnh lỗi về unknown, khoá khi flash, USB relay đọc "read", đổi bench thì quên).
+
+### Đã kiểm tra
+
+- Trên macOS: bộ test đầy đủ, test threading, stress test, app mở được; ảnh chụp offscreen của dải và nhóm Setting khớp mockup (sau khi sửa cỡ chấm, nút JTAG và độ rộng ô).
+- `test_gui_checkout_of_a_part_switches_its_branch` hỏng một lần khi chạy cả bộ (cả khi chưa có thay đổi này), rồi qua 3/3 lần chạy riêng: chờ 5 s cho lệnh git trên OneDrive, chập chờn khi máy bận. Chưa sửa.
