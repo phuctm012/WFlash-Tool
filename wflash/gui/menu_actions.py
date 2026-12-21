@@ -185,8 +185,16 @@ class MenuActionsMixin:
         backup = backups[items.index(item)]
         if QMessageBox.question(self, RESTORE_TITLE, RESTORE_QUESTION) != QMessageBox.StandardButton.Yes:
             return
-        # The two dialogs pumped events: something may have started meanwhile.
-        if self._closing or self.flash_active() or self.tools_busy():
+        # The two dialogs pumped events: something may have started meanwhile, and the
+        # instance list may have changed.
+        if self._closing:
+            return
+        if self.flash_active() or self.tools_busy() or self._workers.is_running(self._instances_key):
+            log.warning("Restore winIDEA files: wait until the flash or the tool in progress has finished.")
+            return
+        instance = self.selected_instance()
+        if instance is None:
+            log.warning("Restore winIDEA files: no winIDEA instance selected (Setting tab)")
             return
         log.info("Restoring the winIDEA file lists from the backup of %s (%s)…", backup.saved_at, backup.workspace)
         self._workers.start(

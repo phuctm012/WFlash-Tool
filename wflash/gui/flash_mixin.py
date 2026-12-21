@@ -177,17 +177,18 @@ class FlashMixin:
             self.ui.tableWidget_programFiles,
             self.ui.tableWidget_symbolFiles,
             self.ui.comboBox_instance,
-            self.ui.pushButton_refreshInstances,
             self.ui.checkBox_reset,
             self.ui.checkBox_verifyFlash,
             self.ui.pushButton_exportBundle,
             self.ui.action_exportBundle,
             self.ui.action_testGitlab,
             self.ui.action_checkCores,
-            self.ui.action_refreshInstances,
             self.ui.action_restoreFiles,
         ):
             widget.setEnabled(not flashing)
+        # A refresh replaces the adapter's instances: never while Restore, Check cores or the ticks use it.
+        for widget in (self.ui.pushButton_refreshInstances, self.ui.action_refreshInstances):
+            widget.setEnabled(not flashing and not self.tools_busy())
         self.sync_parts_flashing()
         self.ui.checkBox_run.setEnabled(not flashing and self.ui.checkBox_reset.isChecked())
         # Switch Debugger: never while a flash runs (power off during programming empties the flash).
@@ -235,7 +236,8 @@ class FlashMixin:
 
     # -- instances --------------------------------------------------------------------
     def refresh_instances(self, *_args) -> None:
-        if self._workers.is_running(self._instances_key) or self.flash_active() or self._closing:
+        if (self._workers.is_running(self._instances_key) or self.flash_active() or self._closing
+                or self.tools_busy()):  # Restore, Check cores and the ticks use the adapter
             return
         adapter = self.adapter
 

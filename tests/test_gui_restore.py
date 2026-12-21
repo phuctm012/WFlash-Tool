@@ -158,3 +158,61 @@ def test_gui_restore_of_another_workspace_is_refused_with_its_hint(env, qtbot):
     assert "This backup belongs to SAF85xx.xjrf." in env.shown[0][1]
     assert MIXED_HINT.strip() not in env.shown[0][1]
     assert not {"write_list", "add_item", "remove_item"} & set(env.adapter.calls)
+
+
+def test_gui_thread_refresh_refused_while_a_restore_runs(env, qtbot):
+    """An instance refresh would replace the real adapter's workspaces while Restore writes."""
+    release = threading.Event()
+
+    class SlowRestore(FakeWinIDEAAdapter):
+        def get_info(self):
+            if "restoring" in self.fail_on:
+                release.wait(5)
+            return super().get_info()
+
+    w = env.make(SlowRestore, download_seconds=0.05)
+    w.load_to_winidea()
+    wait_idle(w, qtbot)
+    env.adapter.fail_on = {"restoring"}
+    w.restore_winidea_files()
+    assert w.tools_busy()
+    assert not w.ui.pushButton_refreshInstances.isEnabled()
+    assert not w.ui.action_refreshInstances.isEnabled()
+    w.refresh_instances()
+    assert not any(key.startswith("winidea-instances") for key in w._workers.running_keys())
+    release.set()
+    wait_idle(w, qtbot)
+    assert w.ui.pushButton_refreshInstances.isEnabled() and w.ui.action_refreshInstances.isEnabled()
+
+
+def test_gui_thread_restore_refused_when_a_refresh_started_during_the_dialogs(env, qtbot, monkeypatch):
+    w = env.make(download_seconds=0.05)
+    w.load_to_winidea()
+    wait_idle(w, qtbot)
+    env.adapter.calls.clear()
+
+    def question(parent, title, text, *args):
+        w.refresh_instances()  # the dialog pumped events: a refresh started meanwhile
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    w.restore_winidea_files()
+    assert not any(key.startswith("tools-restore") for key in w._workers.running_keys())
+    wait_idle(w, qtbot)
+    assert not {"write_list", "add_item", "remove_item"} & set(env.adapter.calls)
+
+
+def test_gui_restore_reads_the_instance_again_after_the_dialogs(env, qtbot, monkeypatch):
+    w = env.make(download_seconds=0.05)
+    w.load_to_winidea()
+    wait_idle(w, qtbot)
+    env.adapter.calls.clear()
+
+    def get_item(parent, title, label, items, current, editable):
+        w.ui.comboBox_instance.clear()  # winIDEA went away while the list was open
+        return items[0], True
+
+    monkeypatch.setattr(QInputDialog, "getItem", get_item)
+    w.restore_winidea_files()
+    assert not w.tools_busy()
+    assert not {"write_list", "add_item", "remove_item"} & set(env.adapter.calls)
