@@ -1,8 +1,10 @@
-# SUZ05: firmware theo commit của source repo và cấu hình build.
-# Thứ tự trong programs là thứ tự flash, phải trùng thứ tự các dòng trong Download Files.
-# winidea_entry là tên file của dòng trong Download Files; CAL được khớp theo pattern,
-# tìm trong thư mục chứa file .xjrf. winidea_app là "<Application>/<tên file symbol>".
-# BM và FBL chỉ flash khi bật Advanced Debug. Mass erase và các tùy chọn khác theo workspace.
+# SUZ05: firmware theo từng phần (parts), mỗi phần là một dòng trong bảng Program Files.
+# Thứ tự trong parts là thứ tự các dòng và thứ tự flash: FFI, CAL, BM, FBL, HPS.
+# Mỗi part có repo GitLab (project) và job lấy artifact (job, hoặc job_from lấy tên job từ build variant);
+# program là pattern của file flash trong artifact, symbol là pattern của file .elf (tùy chọn).
+# CAL không có project: file .sre được tìm trong thư mục chứa file .xjrf của workspace.
+# WFlash ghi cả danh sách Download Files và Symbol Files vào winIDEA; mass erase và các tùy chọn
+# khác theo workspace.
 name: SUZ05
 gitlab:
   # GitLab URL with the group of the three projects; project names are short.
@@ -12,18 +14,6 @@ builds:  # the first one is the default (user decision: stingray_3p5mb_no_HTSM);
   - {name: stingray_3p5mb_no_HTSM, ffi_job: create_ffi_stingray_3p5mb_no_HTSM, elf_job: build,                             bm_job: build}
   - {name: stingray_3p5mb,         ffi_job: create_ffi_stingray_3p5mb,         elf_job: build,                             bm_job: build}
   - {name: stingray_uds27_bypass,  ffi_job: create_ffi_stingray_uds27_bypass,  elf_job: build_STINGRAY_3P5MB_UDS27_BYPASS, bm_job: build}
-programs:
-  - {role: ffi, winidea_entry: RAD_SUZ05_FFI.s3, pattern: "**/RAD_SUZ05_FFI.s3"}
-  - {role: cal, pattern: "*_CAL_T008_*.sre"}
-  - {role: bm,  winidea_entry: FBL_M7_LIP_RfeClock_Image.bin, pattern: "out/bin/FBL_M7_LIP_RfeClock_Image.bin", offset: 0x0}
-  - {role: fbl, winidea_entry: Radar_SUZ05_Gen7_FBL.bin, pattern: "out/bin/Radar_SUZ05_Gen7_FBL.bin", offset: 0xF1000}
-applications:
-  - {role: elf, winidea_app: App_M7/Radar_SUZ05_Gen7.elf,     pattern: "**/Radar_SUZ05_Gen7.elf"}
-  - {role: bm,  winidea_app: App_M7/Radar_SUZ05_Gen7_BM.elf,  pattern: "out/bin/Radar_SUZ05_Gen7_BM.elf"}
-  - {role: fbl, winidea_app: App_M7/Radar_SUZ05_Gen7_FBL.elf, pattern: "out/bin/Radar_SUZ05_Gen7_FBL.elf"}
-debug_sources:
-  bm:  {project: SUZ05_BM_Boot_Manager-Impl}
-  fbl: {project: SUZ05_FBL_Flash_Boot_Loader-Impl, job: build}
 symbol_app: App_M7
 parts:  # thứ tự bảng (spec 2026-12-21): FFI, CAL, BM, FBL, HPS
   - {role: ffi, project: SUZ05_APP_Application_Software-Impl, job_from: ffi_job, program: "**/RAD_SUZ05_FFI.s3", offset: 0x0,

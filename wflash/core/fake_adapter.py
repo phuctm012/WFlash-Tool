@@ -7,7 +7,7 @@ WFLASH_FAKE_FAIL="download,reset"):
   connection_lost  - connect() succeeds, every later call needing a connection
                      raises WinIDEAError("Connection to winIDEA lost");
                      disconnect() still works
-  read_programs, read_applications, set_path, reset - raise WinIDEAError
+  reset            - raise WinIDEAError
   download         - FlashError half way through (progress stops below 100)
   verify           - verify_flash() raises FlashError
   no_cancel        - download ignores cancel, like the real adapter
@@ -25,16 +25,14 @@ import copy
 import logging
 import os
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Iterable
 
 from wflash.core.cancel import CancelToken
 from wflash.core.errors import FlashError, WinIDEAError
-from wflash.core.flash_plan import ProgramRow, SymbolRow
 from wflash.core.logging_setup import CALLS_LOGGER
 from wflash.core.winidea_adapter import (
-    DOWNLOAD_FIELDS, DOWNLOADS, FileEntry, InstanceInfo, ProgressCallback, inaccessible_cores_error, symbols_of,
+    DOWNLOAD_FIELDS, DOWNLOADS, InstanceInfo, ProgressCallback, inaccessible_cores_error, symbols_of,
 )
 
 calls_log = logging.getLogger(CALLS_LOGGER)
@@ -58,7 +56,6 @@ class FakeWinIDEAAdapter:
         download_seconds: float = 3.0,
         fail_on: Iterable[str] = (),
         cancellable: bool = True,
-        rows: tuple[list[ProgramRow], list[SymbolRow]] | None = None,
         workspace: str = WORKSPACE,
         lists: dict[str, list[dict[str, str]]] | None = None,
     ) -> None:
@@ -72,14 +69,6 @@ class FakeWinIDEAAdapter:
         self.program_stats: dict[str, float] = {"resets": 0, "tries": 0, "program_s": 0.0}
         self.fail_on = set(fail_on)
         self.download_cancellable = cancellable
-        # Row view of the workspace, for the planned flash (profiles with builds).
-        if rows is None:
-            rows = (
-                [ProgramRow(i, name, path, True, 0) for i, (name, path) in enumerate(self.programs.items())],
-                [SymbolRow(0, j, name, path, True) for j, (name, path) in enumerate(self.applications.items())],
-            )
-        self.program_rows = list(rows[0])
-        self.symbol_rows = list(rows[1])
         # File lists (downloads, "symbols:<app>"): rows of field -> option string. Public for tests.
         if lists is None:
             lists = {
@@ -134,30 +123,6 @@ class FakeWinIDEAAdapter:
         self._require_connected()
         return {"winidea_version": "9.21.0 (fake)", "workspace": self.workspace_file, "adapter": "fake"}
 
-    def read_programs(self) -> list[FileEntry]:
-        self._require_connected()
-        self._call("read_programs")
-        return [FileEntry(k, v) for k, v in self.programs.items()]
-
-    def read_applications(self) -> list[FileEntry]:
-        self._require_connected()
-        self._call("read_applications")
-        return [FileEntry(k, v) for k, v in self.applications.items()]
-
-    def set_program_path(self, name: str, path: str) -> None:
-        self._require_connected()
-        self._call("set_path", f"program {name}={path}")
-        if name not in self.programs:
-            raise WinIDEAError(f"Unknown program entry {name!r}")
-        self.programs[name] = path
-
-    def set_symbol_path(self, name: str, path: str) -> None:
-        self._require_connected()
-        self._call("set_path", f"application {name}={path}")
-        if name not in self.applications:
-            raise WinIDEAError(f"Unknown application {name!r}")
-        self.applications[name] = path
-
     def download(self, progress: ProgressCallback, cancel: CancelToken, timeout_s: int,
                  power_cycle: Callable[[], None] | None = None,
                  on_program: Callable[[bool], None] | None = None) -> None:
@@ -202,30 +167,6 @@ class FakeWinIDEAAdapter:
 
     def workspace_dir(self) -> Path:
         return self.workspace
-
-    def read_program_rows(self) -> list[ProgramRow]:
-        self._require_connected()
-        self._call("read_programs")
-        return list(self.program_rows)
-
-    def read_symbol_rows(self) -> list[SymbolRow]:
-        self._require_connected()
-        self._call("read_applications")
-        return list(self.symbol_rows)
-
-    def set_program_row(self, index: int, path: str | None = None, tick: bool | None = None) -> None:
-        self._require_connected()
-        self._call("set_path", f"row {index} path={path} tick={tick}")
-        at = next(i for i, row in enumerate(self.program_rows) if row.index == index)
-        row = self.program_rows[at]
-        self.program_rows[at] = replace(row, path=row.path if path is None else path, enabled=row.enabled if tick is None else tick)
-
-    def set_symbol_row(self, app_index: int, file_index: int, path: str | None = None, tick: bool | None = None) -> None:
-        self._require_connected()
-        self._call("set_path", f"symbol {app_index}/{file_index} path={path} tick={tick}")
-        at = next(i for i, r in enumerate(self.symbol_rows) if (r.app_index, r.file_index) == (app_index, file_index))
-        row = self.symbol_rows[at]
-        self.symbol_rows[at] = replace(row, path=row.path if path is None else path, enabled=row.enabled if tick is None else tick)
 
     # -- file lists --
     def _rows(self, which: str) -> list[dict[str, str]]:

@@ -313,7 +313,6 @@ class FlashMixin:
             return
         request = FlashRequest(
             instance_id=instance["instance_id"],
-            mapping=[],
             files=files,
             symbol_app=self.profile.symbol_app,
             program=program,

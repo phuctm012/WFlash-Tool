@@ -1,4 +1,4 @@
-"""Project profile: which GitLab project to browse and how artifact files map to winIDEA entries."""
+"""Project profile: the GitLab project, the build variants and the firmware parts (one row each)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,7 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from wflash.core.errors import ProfileError
 
 
-Role = Literal["ffi", "cal", "bm", "fbl", "elf"]
 PartRole = Literal["ffi", "cal", "bm", "fbl", "hps"]
 JobFrom = Literal["ffi_job", "elf_job", "bm_job"]
 
@@ -22,14 +21,6 @@ class _Strict(BaseModel):
 class GitLabSpec(_Strict):
     project: str = Field(min_length=1)
     url: str | None = None  # default GitLab URL, may include the group of the projects
-    job_filter: str = "*"
-
-
-class SourceSpec(_Strict):
-    """One artifact the firmware files come from; it has its own Load button."""
-
-    label: str = Field(min_length=1)
-    job_filter: str | None = None
 
 
 class BuildSpec(_Strict):
@@ -39,28 +30,6 @@ class BuildSpec(_Strict):
     ffi_job: str = Field(min_length=1)
     elf_job: str = Field(min_length=1)
     bm_job: str = Field(min_length=1)
-
-
-class DebugSourceSpec(_Strict):
-    """A repo of its own, for files that are flashed only with Advanced Debug."""
-
-    project: str = Field(min_length=1)
-    job: str | None = None
-
-
-class ProgramSpec(_Strict):
-    winidea_entry: str | None = Field(default=None, min_length=1)
-    pattern: str = Field(min_length=1)
-    source: str | None = None
-    role: Role | None = None
-    offset: int | None = Field(default=None, ge=0)
-
-
-class ApplicationSpec(_Strict):
-    winidea_app: str = Field(min_length=1)
-    pattern: str = Field(min_length=1)
-    source: str | None = None
-    role: Role | None = None
 
 
 class SymbolSpec(_Strict):
@@ -133,64 +102,14 @@ class Timeouts(_Strict):
 class Profile(_Strict):
     name: str = Field(min_length=1)
     gitlab: GitLabSpec
-    sources: dict[str, SourceSpec] = Field(default_factory=dict)
     builds: list[BuildSpec] = Field(default_factory=list)
-    debug_sources: dict[str, DebugSourceSpec] = Field(default_factory=dict)
-    programs: list[ProgramSpec] = Field(default_factory=list)
-    applications: list[ApplicationSpec] = Field(default_factory=list)
     symbol_app: str = "App_M7"
-    parts: list[PartSpec] = Field(default_factory=list)
+    parts: list[PartSpec] = Field(min_length=1)
     post_flash: PostFlash = Field(default_factory=PostFlash)
     timeouts: Timeouts = Field(default_factory=Timeouts)
 
     @model_validator(mode="after")
-    def _unique_targets(self) -> "Profile":
-        for label, names in (
-            ("program entry", [p.winidea_entry for p in self.programs if p.winidea_entry]),
-            ("application", [a.winidea_app for a in self.applications]),
-        ):
-            dupes = sorted({n for n in names if names.count(n) > 1})
-            if dupes:
-                raise ValueError(f"Duplicate {label}: {', '.join(dupes)}")
-        return self
-
-    @model_validator(mode="after")
-    def _consistent_sources(self) -> "Profile":
-        targets = [*self.programs, *self.applications]
-        for target in targets:
-            name = getattr(target, "winidea_entry", None) or getattr(target, "winidea_app", target.pattern)
-            if target.source is None:
-                if self.sources:
-                    raise ValueError(f"Target '{name}' needs a source: the profile declares sources")
-            elif target.source not in self.sources:
-                raise ValueError(f"Target '{name}' names an unknown source '{target.source}'")
-        unused = sorted(set(self.sources) - {t.source for t in targets})
-        if unused:
-            raise ValueError(f"Source with no target: {', '.join(unused)}")
-        return self
-
-    @model_validator(mode="after")
-    def _consistent_builds(self) -> "Profile":
-        for program in self.programs:
-            if program.winidea_entry is None and program.role != "cal":
-                raise ValueError("Only a cal row may omit winidea_entry")
-        if self.builds and self.programs:
-            roles = {p.role for p in self.programs} | {a.role for a in self.applications}
-            missing = {"ffi", "cal", "elf"} - roles
-            if missing:
-                raise ValueError(f"A profile with builds needs the roles: {', '.join(sorted(missing))}")
-        return self
-
-    @model_validator(mode="after")
-    def _has_targets(self) -> "Profile":
-        if not self.programs and not self.parts:
-            raise ValueError("A profile needs programs (or parts)")
-        return self
-
-    @model_validator(mode="after")
     def _consistent_parts(self) -> "Profile":
-        if not self.parts:
-            return self
         roles = [p.role for p in self.parts]
         dupes = sorted({r for r in roles if roles.count(r) > 1})
         if dupes:
@@ -224,10 +143,6 @@ class Profile(_Strict):
             if build.name == name:
                 return build
         raise ProfileError(f"Unknown build '{name}' in profile {self.name}")
-
-    def job_filter_for(self, source_id: str | None) -> str:
-        spec = self.sources.get(source_id) if source_id else None
-        return (spec.job_filter if spec else None) or self.gitlab.job_filter
 
 
 def load_profile(path: Path) -> Profile:

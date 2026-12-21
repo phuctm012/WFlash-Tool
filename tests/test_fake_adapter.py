@@ -3,7 +3,7 @@ import pytest
 from wflash.core.cancel import CancelToken
 from wflash.core.errors import CancelledError, FlashError, WinIDEAError
 from wflash.core.fake_adapter import INSTANCE_ID, FakeWinIDEAAdapter
-from wflash.core.winidea_adapter import DOWNLOADS, FileEntry, InstanceInfo, create_adapter, symbols_of
+from wflash.core.winidea_adapter import DOWNLOADS, InstanceInfo, create_adapter, symbols_of
 
 
 def connected(**kwargs):
@@ -19,7 +19,7 @@ def test_instance_label_uses_workspace_file_name():
 
 def test_requires_connection():
     with pytest.raises(WinIDEAError, match="Not connected"):
-        FakeWinIDEAAdapter().read_programs()
+        FakeWinIDEAAdapter().read_list(DOWNLOADS)
 
 
 def test_connect_unknown_instance():
@@ -31,16 +31,15 @@ def test_list_and_read_defaults():
     adapter = FakeWinIDEAAdapter()
     assert [i.instance_id for i in adapter.list_instances()] == ["fake-1"]
     adapter.connect("fake-1")
-    assert [e.name for e in adapter.read_programs()] == ["App"]
-    assert [e.name for e in adapter.read_applications()] == ["CM7_0", "CM7_1"]
+    assert [r["Path"] for r in adapter.read_list(DOWNLOADS)] == [r"C:\fake\old\App.s3"]
+    assert len(adapter.read_list(symbols_of("App_M7"))) == 2
     assert adapter.get_info()["adapter"] == "fake"
 
 
-def test_set_paths_download_reset():
+def test_set_field_download_reset():
     adapter = connected()
-    adapter.set_program_path("App", "/new/App.s3")
-    adapter.set_symbol_path("CM7_0", "/new/a.elf")
-    assert FileEntry("App", "/new/App.s3") in adapter.read_programs()
+    adapter.set_field(DOWNLOADS, 0, "Path", "/new/App.s3")
+    assert adapter.read_list(DOWNLOADS)[0]["Path"] == "/new/App.s3"
     progress = []
     adapter.download(lambda p, m: progress.append(p), CancelToken(), timeout_s=60)
     assert progress[-1] == 100
@@ -50,9 +49,9 @@ def test_set_paths_download_reset():
     assert adapter.target_state == "running"
 
 
-def test_set_unknown_entry():
-    with pytest.raises(WinIDEAError, match="Unknown program entry"):
-        connected().set_program_path("Nope", "/x")
+def test_set_field_of_a_missing_row():
+    with pytest.raises(WinIDEAError, match="does not exist"):
+        connected().set_field(DOWNLOADS, 5, "Path", "/x")
 
 
 def test_injected_download_failure_mid_way():
@@ -106,13 +105,9 @@ def test_connection_lost_after_successful_connect():
     with pytest.raises(WinIDEAError, match=lost):
         adapter.get_info()
     with pytest.raises(WinIDEAError, match=lost):
-        adapter.read_programs()
+        adapter.read_list(DOWNLOADS)
     with pytest.raises(WinIDEAError, match=lost):
-        adapter.read_applications()
-    with pytest.raises(WinIDEAError, match=lost):
-        adapter.set_program_path("App", "/x")
-    with pytest.raises(WinIDEAError, match=lost):
-        adapter.set_symbol_path("CM7_0", "/x")
+        adapter.set_field(DOWNLOADS, 0, "Path", "/x")
     with pytest.raises(WinIDEAError, match=lost):
         adapter.download(lambda p, m: None, CancelToken(), timeout_s=60)
     with pytest.raises(WinIDEAError, match=lost):

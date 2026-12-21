@@ -31,10 +31,8 @@ QPushButton:disabled {
     border-color: #e9edf2;
 }
 
-/* Primary actions: the big Flash button and the main button of each dialog tab. */
-QPushButton#pushButton_flash,
-QPushButton#pushButton_downloadSelected,
-QPushButton#pushButton_fetchLatest {
+/* Primary action: the big Flash button. */
+QPushButton#pushButton_flash {
     background-color: #0f6b63;
     color: #ffffff;
     font-weight: 600;
@@ -45,14 +43,10 @@ QPushButton#pushButton_flash {
     border-radius: 8px;
     padding: 0px;
 }
-QPushButton#pushButton_flash:hover,
-QPushButton#pushButton_downloadSelected:hover,
-QPushButton#pushButton_fetchLatest:hover {
+QPushButton#pushButton_flash:hover {
     background-color: #1f9488;
 }
-QPushButton#pushButton_flash:disabled,
-QPushButton#pushButton_downloadSelected:disabled,
-QPushButton#pushButton_fetchLatest:disabled {
+QPushButton#pushButton_flash:disabled {
     background-color: #e3eceb;
     color: #9aa4b2;
 }
@@ -176,17 +170,12 @@ QGroupBox::title {
     color: #0f6b63;
     font-weight: 600;
 }
-QGroupBox#groupBox_connection {
-    background-color: #e3eceb;
-}
 
 QCheckBox {
     spacing: 6px;
 }
 
-/* Main window: Flash and Setting tabs, source card, hints, rollback banner. */
-QLabel#label_connectionHint, QLabel#label_ciProjectSource,
-QLabel#label_repoFlashHint, QLabel#label_repoAutoHint, QLabel#label_verifyHint,
+/* Main window: Flash and Setting tabs, source card, hints, blocked banner. */
 QLabel#label_flashStats {
     color: #5a6472;
 }
@@ -201,8 +190,7 @@ QLabel#label_flashBlocked {
     font-weight: 600;
     padding: 6px 8px;
 }
-QLabel#label_error, QLabel#label_checkoutError, QLabel#label_sourceError,
-QLabel#label_downloadStatus[state="error"] {
+QLabel#label_checkoutError, QLabel#label_sourceError {
     color: #d32f2f;
 }
 
@@ -216,12 +204,7 @@ QStatusBar QLabel {
     padding: 0 8px;
 }
 
-QFrame#frame_application, QFrame#frame_advancedDebug {
-    background-color: #e7f3f1;
-    border: none;
-    border-radius: 8px;
-}
-QLabel#label_applicationHeader, QLabel#label_programFiles, QLabel#label_symbolFiles {
+QLabel#label_programFiles, QLabel#label_symbolFiles {
     color: #0f6b63;
     font-weight: 600;
 }

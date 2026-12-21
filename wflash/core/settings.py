@@ -76,9 +76,6 @@ class AppSettings:
     verbose: bool = False
     verify_tls: bool = True
     dark_mode: bool = False
-    # Profile file name (e.g. "saf.yaml") -> CI project typed in Load from GitLab.
-    ci_project_overrides: dict[str, str] = field(default_factory=dict)
-    ci_job_name: str = ""
     # Profile file name -> the developer's source repo folder, and the last build chosen.
     source_repos: dict[str, str] = field(default_factory=dict)
     last_build: dict[str, str] = field(default_factory=dict)
@@ -100,7 +97,6 @@ class AppSettings:
     reset_target: bool = True
     run_after_reset: bool = False
     verify_samples: bool = False
-    advanced_debug: bool = False
     window_geometry: str = ""  # base64 of QWidget.saveGeometry()
     last_tab: int = 0
     # Bench power and JTAG through Switch Debugger (2026-11-11). Off unless the user turns it on.
@@ -125,7 +121,7 @@ class AppSettings:
     def migrate(self) -> None:
         """Bring settings of older versions forward; never overwrites a value already set."""
         old, new = RENAMED_PROFILES
-        for mapping in (self.source_repos, self.last_build, self.ci_project_overrides):
+        for mapping in (self.source_repos, self.last_build):
             if old in mapping and new not in mapping:
                 mapping[new] = mapping[old]
         if self.last_profile == old:

@@ -11,8 +11,7 @@ from typing import Callable, Protocol
 
 from wflash.core import xjrf
 from wflash.core.cancel import CancelToken
-from wflash.core.flash_plan import ProgramRow, SymbolRow
-from wflash.core.errors import CancelledError, FlashError, MappingError, WinIDEAError
+from wflash.core.errors import CancelledError, FlashError, WinIDEAError
 from wflash.core.logging_setup import CALLS_LOGGER, get_logger
 from wflash.core.srec import is_image_file, read_image, sample_ranges, visible_segments
 
@@ -33,14 +32,6 @@ class InstanceInfo:
         return f"{name} ({self.instance_id})"
 
 
-@dataclass(frozen=True)
-class FileEntry:
-    """A download (program) or symbol (application) file entry in the winIDEA workspace."""
-
-    name: str
-    path: str
-
-
 class WinIDEAAdapter(Protocol):
     download_cancellable: bool
 
@@ -52,18 +43,6 @@ class WinIDEAAdapter(Protocol):
 
     def get_info(self) -> dict[str, str]:
         """winIDEA version, workspace path and adapter name, for logs and the debug bundle."""
-        ...
-
-    def read_programs(self) -> list[FileEntry]: ...
-
-    def read_applications(self) -> list[FileEntry]: ...
-
-    def set_program_path(self, name: str, path: str) -> None:
-        """Replace only the file path of an existing download entry; keep its other options."""
-        ...
-
-    def set_symbol_path(self, name: str, path: str) -> None:
-        """Replace only the symbol file path of an existing application."""
         ...
 
     def download(self, progress: ProgressCallback, cancel: CancelToken, timeout_s: int,
@@ -88,16 +67,7 @@ class WinIDEAAdapter(Protocol):
     # Resets, begin_program tries and programming seconds of the last download() (flash history).
     program_stats: dict[str, float]
 
-    # Row view of the workspace, for the planned flash (profiles with builds).
     def workspace_dir(self) -> Path: ...
-
-    def read_program_rows(self) -> list[ProgramRow]: ...
-
-    def read_symbol_rows(self) -> list[SymbolRow]: ...
-
-    def set_program_row(self, index: int, path: str | None = None, tick: bool | None = None) -> None: ...
-
-    def set_symbol_row(self, app_index: int, file_index: int, path: str | None = None, tick: bool | None = None) -> None: ...
 
     # File lists: DOWNLOADS (the flash device's Download Files) or symbols_of(app) (an application's Symbol
     # Files). Rows are dicts of field -> option string.
@@ -147,7 +117,6 @@ def create_adapter(kind: str) -> WinIDEAAdapter:
 DEVICE_ROOTS = ("/iOPEN/UMIConfig.Devices.Devices", "/iOPEN/Data.UMI.Devices.Devices")
 APPLICATIONS = "/IDE/System.Debug.Applications"
 # Observed with spike 14 (2026-11-08): the tick of a symbol file, "true"/"false", writable and read back.
-SYMBOL_TICK_FIELD = "Load"
 EXPECTED_PROGRAM_S = 100  # observed 98.8 s and 99.0 s; only for the estimated progress
 MAX_ESTIMATED_PERCENT = 95
 PROGRESS_TICK_S = 1.0
@@ -251,8 +220,6 @@ class RealWinIDEAAdapter:
         self.program_stats: dict[str, float] = {"resets": 0, "tries": 0, "program_s": 0.0}
         self._workspaces: dict[str, str] = {}
         self._devices: str | None = None  # the DEVICE_ROOTS entry this workspace resolves
-        self._program_rows: dict[str, int] = {}
-        self._symbol_files: dict[str, tuple[int, int]] = {}
 
     def _load_module(self):
         try:
@@ -304,7 +271,6 @@ class RealWinIDEAAdapter:
             )
         self._ic, self._cmgr, self._ide = ic, cmgr, ide
         self._devices = None
-        self._program_rows, self._symbol_files = {}, {}
 
     def disconnect(self) -> None:
         # Only drops the references, as every spike process did on exit. ConnectionMgr.disconnect
@@ -380,106 +346,6 @@ class RealWinIDEAAdapter:
                     f"The external flash device does not have {label} set, so a download would not program it",
                     hint="Set it in Hardware > (your flash device) > Configure… in winIDEA.",
                 )
-
-    def read_programs(self) -> list[FileEntry]:
-        try:
-            self._check_device()
-            ide = self._session()[2]
-            calls_log.debug("getDynamicOptionSize %s", self._download_files())
-            rows = []
-            for i in range(ide.getDynamicOptionSize(self._download_files())):
-                path = self._read(f"{self._download_files()}[{i}].Path")
-                rows.append((i, path, self._read(f"{self._download_files()}[{i}].Enabled") == "true"))
-        except WinIDEAError:
-            raise
-        except Exception as exc:
-            raise self._fail("reading the download files", exc) from exc
-        enabled = [PureWindowsPath(path).name for _i, path, on in rows if on]
-        entries = []
-        self._program_rows = {}
-        for i, path, on in rows:
-            base = PureWindowsPath(path).name
-            if not on:
-                entries.append(FileEntry(f"{base} (disabled)", path))
-            elif enabled.count(base) > 1:
-                entries.append(FileEntry(f"{base} #{i}", path))  # never matches a profile target
-            else:
-                entries.append(FileEntry(base, path))
-                self._program_rows[base] = i
-        return entries
-
-    def read_applications(self) -> list[FileEntry]:
-        try:
-            apps = []
-            for i in range(1000):
-                try:
-                    # UNVERIFIED: the out-of-range error is observed for File[1] and DownloadFiles[3],
-                    # not yet for Applications[i].
-                    name = self._read(f"{APPLICATIONS}[{i}].Name")
-                except ValueError as exc:
-                    if _is_out_of_range(exc):
-                        break
-                    raise
-                apps.append((i, name, self._read_symbol_paths(i)))
-        except WinIDEAError:
-            raise
-        except Exception as exc:
-            raise self._fail("reading the applications", exc) from exc
-        entries = []
-        self._symbol_files = {}
-        for i, app, paths in apps:
-            bases = [PureWindowsPath(path).name for path in paths]
-            for j, path in enumerate(paths):
-                name = f"{app}/{bases[j]}"
-                if bases.count(bases[j]) > 1:
-                    entries.append(FileEntry(f"{name} #{j}", path))  # never matches a profile target
-                else:
-                    entries.append(FileEntry(name, path))
-                    self._symbol_files[name] = (i, j)
-        return entries
-
-    def _read_symbol_paths(self, app_index: int) -> list[str]:
-        paths: list[str] = []
-        for j in range(1000):
-            try:
-                paths.append(self._read(f"{APPLICATIONS}[{app_index}].SymbolFiles.File[{j}].Path"))
-            except ValueError as exc:
-                if _is_out_of_range(exc):
-                    break
-                raise
-        return paths
-
-    def _write_path(self, url: str, name: str, path: str) -> None:
-        expected = name.rsplit("/", 1)[-1]
-        if PureWindowsPath(path).name.casefold() != expected.casefold():
-            raise MappingError(
-                f"The selected file {PureWindowsPath(path).name} is not named like the workspace entry {expected}",
-                hint="WFlash replaces a workspace file with a file of the same name. Check the file in the mapping table.",
-            )
-        calls_log.debug("setOption %s = %s", url, path)
-        ide = self._session()[2]
-        try:
-            ide.setOption(url, path)
-            stored = ide.getOptionStr(url)
-        except Exception as exc:
-            raise self._fail(f"setting the path of {name}", exc) from exc
-        if stored != path:
-            raise WinIDEAError(f"winIDEA stored {stored!r} instead of {path!r} for {name}")
-
-    def set_program_path(self, name: str, path: str) -> None:
-        self._session()
-        row = self._program_rows.get(name)
-        if row is None:
-            raise WinIDEAError(f"No single enabled download row is named {name!r}")
-        self._write_path(f"{self._download_files()}[{row}].Path", name, path)
-
-    def set_symbol_path(self, name: str, path: str) -> None:
-        self._session()
-        where = self._symbol_files.get(name)
-        if where is None:
-            raise WinIDEAError(f"No single symbol file is named {name!r}")
-        i, j = where
-        self._write_path(f"{APPLICATIONS}[{i}].SymbolFiles.File[{j}].Path", name, path)
 
     def download(self, progress: ProgressCallback, cancel: CancelToken, timeout_s: int,
                  power_cycle: Callable[[], None] | None = None,
@@ -881,43 +747,6 @@ class RealWinIDEAAdapter:
         ic, _cmgr, ide = self._session()
         return Path(ide.getPath(ic.CIDEController.WORKSPACE_DIR))
 
-    def read_program_rows(self) -> list[ProgramRow]:
-        try:
-            self._check_device()
-            ide = self._session()[2]
-            rows = []
-            for i in range(ide.getDynamicOptionSize(self._download_files())):
-                path = self._read(f"{self._download_files()}[{i}].Path")
-                rows.append(ProgramRow(
-                    i, PureWindowsPath(path).name, path,
-                    self._read(f"{self._download_files()}[{i}].Enabled") == "true",
-                    int(self._read(f"{self._download_files()}[{i}].Offset"), 16),
-                ))
-            return rows
-        except WinIDEAError:
-            raise
-        except Exception as exc:
-            raise self._fail("reading the download files", exc) from exc
-
-    def read_symbol_rows(self) -> list[SymbolRow]:
-        rows: list[SymbolRow] = []
-        try:
-            for i in range(1000):
-                try:
-                    app = self._read(f"{APPLICATIONS}[{i}].Name")
-                except ValueError as exc:
-                    if _is_out_of_range(exc):
-                        return rows
-                    raise
-                for j, path in enumerate(self._read_symbol_paths(i)):
-                    tick = self._read(f"{APPLICATIONS}[{i}].SymbolFiles.File[{j}].{SYMBOL_TICK_FIELD}")
-                    rows.append(SymbolRow(i, j, f"{app}/{PureWindowsPath(path).name}", path, tick == "true"))
-        except WinIDEAError:
-            raise
-        except Exception as exc:
-            raise self._fail("reading the symbol files", exc) from exc
-        return rows
-
     def _write_option(self, url: str, value: str, label: str) -> None:
         ide = self._session()[2]
         calls_log.debug("setOption %s = %s", url, value)
@@ -929,20 +758,6 @@ class RealWinIDEAAdapter:
         if stored != value:
             log.error("winIDEA stored %r instead of %r for %s", stored, value, url)
             raise WinIDEAError(f"winIDEA did not accept the change to {label}.")
-
-    def set_program_row(self, index: int, path: str | None = None, tick: bool | None = None) -> None:
-        row = f"{self._download_files()}[{index}]"
-        if path is not None:
-            self._write_option(f"{row}.Path", path, f"download row {index}")
-        if tick is not None:
-            self._write_option(f"{row}.Enabled", "true" if tick else "false", f"download row {index}")
-
-    def set_symbol_row(self, app_index: int, file_index: int, path: str | None = None, tick: bool | None = None) -> None:
-        row = f"{APPLICATIONS}[{app_index}].SymbolFiles.File[{file_index}]"
-        if path is not None:
-            self._write_option(f"{row}.Path", path, f"symbol file {file_index}")
-        if tick is not None:
-            self._write_option(f"{row}.{SYMBOL_TICK_FIELD}", "true" if tick else "false", f"symbol file {file_index}")
 
     # -- file lists (Round 22: add and remove rows, Round 23: the fields of a row) --
     # UNVERIFIED: Rounds 22-23 ran on the UMIConfig root (bench 2) only; add, remove and write on the
