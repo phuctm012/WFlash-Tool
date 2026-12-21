@@ -62,7 +62,7 @@ Phần lập trình **không đổi**: `RealWinIDEAAdapter.download` (kiểm tra
 
 ### 3.2 Popup Choose… (artboard 20)
 
-Nút gạt 3 lựa chọn, nội dung đổi theo lựa chọn. Popup không có dòng ghi chú giải thích (user, 2026-12-21); cách hoạt động nằm trong user guide.
+Nút gạt 3 lựa chọn rộng bằng nhau, chữ trên một dòng (popup rộng ra nếu cần), nội dung đổi theo lựa chọn. Popup không có dòng ghi chú giải thích (user, 2026-12-21); cách hoạt động nằm trong user guide.
 
 - **From checked-out commit**: Repository (Browse…), Branch (Checkout…), Commit, Pipeline (trạng thái; WFlash tự chờ, như `POLL_S` = 30 s, tối đa 60 phút), Job. Với **FFI**, có thêm ô **Build variant** (stingray_3p5mb_no_HTSM…), chuyển từ tab GitLab sang; App ELF theo variant này. BM dùng một job `build` cho mọi variant; variant strx đã bỏ (user, 2026-12-21).
 - **Manual**: Project, **Find by: Branch / tag | Commit**, bảng job thành công (Job · Commit · Finished). Job chọn được giữ qua các lần mở app.
