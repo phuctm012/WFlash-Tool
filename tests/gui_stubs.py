@@ -349,6 +349,11 @@ class HostWindow(QMainWindow):
     def gitlab_busy(self) -> bool:
         return False
 
+    # FlashMixin provides the same in MainWindow: the instance combo's currentData().
+    def selected_instance(self) -> dict | None:
+        data = self.ui.comboBox_instance.currentData()
+        return data if isinstance(data, dict) else None
+
     def closeEvent(self, event) -> None:
         self._closing = True
         self._workers.cancel_all()

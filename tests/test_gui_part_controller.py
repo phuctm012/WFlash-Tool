@@ -100,6 +100,7 @@ def test_gui_part_without_a_source_is_not_set(host):
     program, symbol = part.program_row(True, 0), part.symbol_row(True)
     assert program.state is State.NOT_SET and program.path is None and not program.tickable
     assert symbol.state is State.NOT_SET and symbol.label == "App"
+    assert symbol.problem == "\u2014" and not symbol.tickable  # ruling R6
     assert part.target_commit() is None
 
 

@@ -10,7 +10,7 @@ and call these actions. Each part has a source, kept in the settings under "<pro
 - MANUAL: a commit chosen in the popup (by branch/tag or by hash); loaded like COMMIT, and at
   start-up taken from the download folder without a network call when it is still there.
 - LOCAL: a file on this PC. Its symbol row is "—" (ruling R6).
-- NOT_SET: nothing chosen; the row cannot be ticked.
+- NOT_SET: nothing chosen; the row cannot be ticked, and its symbol row is "—" too.
 
 Never during a flash, and it never flashes.
 
@@ -340,7 +340,7 @@ class PartController(QObject):
         if self.spec.symbol is None:
             return None
         key, label = f"sym:{self.role}", self.spec.symbol_label
-        if self.source == LOCAL:  # ruling R6: nothing follows a Local part
+        if self.source in (LOCAL, NOT_SET):  # ruling R6: nothing follows a Local part or no source
             return Row(key, label, None, False, State.NOT_SET, problem=NO_SYMBOL)
         artifact = "symbol" if any(k == "symbol" for k, _job in self._artifacts()) else "program"
         state, path, problem, commit = self._row_state(artifact, self.spec.symbol.pattern)
