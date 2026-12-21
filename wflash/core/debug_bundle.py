@@ -40,6 +40,10 @@ class DebugContext:
             "symbols": [asdict(r) for r in symbols],
         }
 
+    def snapshot_lists(self, label: str, snap: dict) -> None:
+        """winIDEA's Download Files and Symbol Files lists, field by field (file list path)."""
+        self.snapshots[label] = snap
+
     def add_error(self, exc: BaseException) -> None:
         self.errors.append("".join(traceback.format_exception(type(exc), exc, exc.__traceback__)))
 

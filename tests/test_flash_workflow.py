@@ -464,3 +464,171 @@ def test_failed_power_cycle_writes_nothing_and_rolls_back(rows):
     assert "Nothing was written" in error.hint and "press Start" in error.hint
     assert adapter.programs["App"] == OLD_APP
     assert Step.ROLLBACK in steps and Step.DONE not in steps
+
+
+# -- File list path: Load to winIDEA, Flash without rollback, Restore (spec 2026-12-21) --
+from wflash.core.backups import BackupStore
+from wflash.core.errors import CancelledError as _Cancelled
+from wflash.core.fake_adapter import SYMBOL_APP as _APP
+from wflash.core.file_list import DownloadRow, FileList, SymbolFile
+from wflash.core.flash_workflow import KEPT_HINT, restore_file_list
+from wflash.core.winidea_adapter import DOWNLOADS
+from wflash.core.winidea_files import snapshot as _snapshot
+
+NEW_FILES = FileList(
+    (DownloadRow(r"C:\new\FFI.s3", True, 0x400000), DownloadRow(r"C:\new\BM.s3", False, 0)),
+    (SymbolFile(r"C:\new\App.elf", True),),
+)
+
+
+def run_files(adapter, *, program=True, backups=None, cancel=None, on_step=None, **kwargs):
+    ctx = DebugContext()
+    steps = []
+
+    def step(s):
+        steps.append(s)
+        if on_step is not None:
+            on_step(s)
+
+    wf = FlashWorkflow(adapter, ctx, on_step=step)
+    error = None
+    try:
+        wf.run(FlashRequest("fake-1", [], files=NEW_FILES, symbol_app=_APP, program=program, backups=backups,
+                            **kwargs), cancel or CancelToken())
+    except Exception as exc:  # returned for assertions
+        error = exc
+    return ctx, steps, error
+
+
+def download_paths(adapter):
+    return [r["Path"] for r in adapter.lists[DOWNLOADS]]
+
+
+def test_load_writes_the_list_and_never_programs(tmp_path):
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02)
+    ctx, steps, error = run_files(adapter, program=False, backups=BackupStore(tmp_path))
+    assert error is None
+    assert download_paths(adapter) == [r"C:\new\FFI.s3", r"C:\new\BM.s3"]
+    assert adapter.lists[DOWNLOADS][0]["Offset"] == "0x400000"
+    assert not {"download", "verify_flash", "reset"} & set(adapter.calls)
+    assert steps == [Step.CONNECT, Step.BACKUP, Step.WRITE, Step.CHECK, Step.DONE]
+    assert adapter.connected_to is None
+
+
+def test_flash_writes_then_downloads(tmp_path):
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02)
+    _ctx, steps, error = run_files(adapter, backups=BackupStore(tmp_path))
+    assert error is None
+    assert download_paths(adapter) == [r"C:\new\FFI.s3", r"C:\new\BM.s3"]
+    assert steps == [Step.CONNECT, Step.BACKUP, Step.WRITE, Step.CHECK, Step.DOWNLOAD, Step.PROGRAM,
+                     Step.RESET, Step.DONE]
+    assert adapter.target_state == "halted"
+
+
+def test_download_failure_keeps_the_written_list():
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02, fail_on={"download"})
+    _ctx, steps, error = run_files(adapter)
+    assert isinstance(error, FlashError)
+    assert error.hint.startswith(KEPT_HINT)
+    assert error.hint.count(KEPT_HINT) == 1
+    assert download_paths(adapter) == [r"C:\new\FFI.s3", r"C:\new\BM.s3"]
+    assert Step.ROLLBACK not in steps and Step.DONE not in steps
+
+
+def test_unexpected_error_after_writing_is_wrapped_with_the_kept_hint():
+    class Broken(FakeWinIDEAAdapter):
+        def download(self, progress, cancel, timeout_s, **_kwargs):
+            raise RuntimeError("COM error")
+
+    error = run_files(Broken())[2]
+    assert isinstance(error, FlashError) and "RuntimeError: COM error" in str(error)
+    assert error.hint.startswith(KEPT_HINT) and error.hint.count(KEPT_HINT) == 1
+
+
+def test_failure_while_writing_has_the_kept_hint():
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02, fail_on={"write_list"})
+    error = run_files(adapter)[2]
+    assert isinstance(error, WinIDEAError) and error.hint.startswith(KEPT_HINT)
+    assert "download" not in adapter.calls
+
+
+def test_connect_failure_has_no_kept_hint(tmp_path):
+    adapter = FakeWinIDEAAdapter(fail_on={"connect"})
+    error = run_files(adapter, backups=BackupStore(tmp_path))[2]
+    assert isinstance(error, WinIDEAError) and KEPT_HINT not in error.hint
+    assert list(tmp_path.glob("*.json")) == []
+
+
+def test_cancel_after_backup_writes_nothing_and_has_no_kept_hint(tmp_path):
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02)
+    token = CancelToken()
+    _ctx, steps, error = run_files(adapter, backups=BackupStore(tmp_path), cancel=token,
+                                   on_step=lambda s: s == Step.BACKUP and token.cancel())
+    assert isinstance(error, _Cancelled) and KEPT_HINT not in error.hint
+    assert download_paths(adapter) == [OLD_APP]
+    assert Step.WRITE not in steps
+    assert len(list(tmp_path.glob("*.json"))) == 1  # the backup is taken before the first write
+
+
+def test_read_back_mismatch_does_not_program(tmp_path):
+    store = BackupStore(tmp_path)
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02, fail_on={"readback"})
+    _ctx, steps, error = run_files(adapter, backups=store)
+    assert isinstance(error, WinIDEAError) and error.hint.startswith(KEPT_HINT)
+    assert "download" not in adapter.calls
+    assert Step.DOWNLOAD not in steps
+    assert store.last_written(adapter.workspace_file) is None  # recorded only after a good read-back
+
+
+def test_two_loads_of_the_same_table_back_up_once(tmp_path):
+    store = BackupStore(tmp_path)
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02)
+    assert run_files(adapter, program=False, backups=store)[2] is None
+    assert run_files(adapter, program=False, backups=store)[2] is None
+    assert len(store.list()) == 1
+
+
+def test_cancel_during_download_takes_the_normal_error_path():
+    adapter = FakeWinIDEAAdapter(download_seconds=0.5)
+    token = CancelToken()
+    wf = FlashWorkflow(adapter, DebugContext(), on_progress=lambda p, m: token.cancel())
+    with pytest.raises(_Cancelled) as info:
+        wf.run(FlashRequest("fake-1", [], files=NEW_FILES, symbol_app=_APP), token)
+    assert info.value.hint.startswith(KEPT_HINT)
+    assert download_paths(adapter) == [r"C:\new\FFI.s3", r"C:\new\BM.s3"]
+    assert adapter.connected_to is None
+
+
+def test_snapshots_before_and_after_go_to_the_bundle():
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02)
+    ctx, _steps, error = run_files(adapter, program=False)
+    assert error is None
+    assert ctx.snapshots["before"]["downloads"][0]["Path"] == OLD_APP
+    assert ctx.snapshots["after_set"]["downloads"][0]["Path"] == r"C:\new\FFI.s3"
+
+
+def test_restore_puts_the_backup_back():
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02)
+    adapter.connect("fake-1")
+    snap = _snapshot(adapter, _APP)
+    adapter.disconnect()
+    assert run_files(adapter, program=False)[2] is None
+    steps = []
+    restore_file_list(adapter, "fake-1", adapter.workspace_file.replace("\\", "/").upper(), snap, steps.append)
+    assert download_paths(adapter) == [OLD_APP]
+    assert steps == [Step.CONNECT, Step.WRITE, Step.DONE]
+    assert adapter.connected_to is None
+
+
+def test_restore_refuses_another_workspace():
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02)
+    assert run_files(adapter, program=False)[2] is None
+    adapter.calls.clear()
+    snap = {"symbol_app": _APP, "downloads": [], "symbols": []}
+    with pytest.raises(WinIDEAError) as info:
+        restore_file_list(adapter, "fake-1", r"C:\other\Other.xjrf", snap)
+    assert "Other.xjrf" in str(info.value)
+    assert info.value.hint == "Open that workspace in winIDEA, or choose another backup."
+    assert not {"read_list", "write_list", "add_item", "remove_item"} & set(adapter.calls)
+    assert download_paths(adapter) == [r"C:\new\FFI.s3", r"C:\new\BM.s3"]
+    assert adapter.connected_to is None

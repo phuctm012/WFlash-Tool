@@ -1,18 +1,28 @@
-"""Flash sequence: connect → validate entries → set paths → download → reset, with rollback."""
+"""Flash sequence.
+
+With a file list (FlashRequest.files): connect → back up winIDEA's lists → write the list → read it
+back → download → reset. Nothing is rolled back (user decision 2026-12-21): winIDEA keeps what WFlash
+wrote and the error says how to recover. Without one, the older path: validate entries → set paths →
+download → reset, with rollback.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import PureWindowsPath
 from typing import Callable
 
+from wflash.core.backups import BackupStore
 from wflash.core.cancel import CancelToken
 from wflash.core.debug_bundle import DebugContext
-from wflash.core.errors import FlashError, MappingError, WFlashError
+from wflash.core.errors import FlashError, MappingError, WFlashError, WinIDEAError
+from wflash.core.file_list import FileList
 from wflash.core.file_matcher import MappingRow
 from wflash.core.flash_plan import ProgramRow, SymbolRow, make_plan
 from wflash.core.profile import Profile
 from wflash.core.logging_setup import get_logger
-from wflash.core.winidea_adapter import ProgressCallback, WinIDEAAdapter
+from wflash.core.winidea_adapter import ProgressCallback, WinIDEAAdapter, _same_workspace
+from wflash.core.winidea_files import check_written, restore_snapshot, snapshot, symbol_template, write_file_list
 
 log = get_logger("flash")
 
@@ -21,9 +31,17 @@ ROLLBACK_FAILED_HINT = (
     "check the download/symbol file list in winIDEA before flashing again. "
 )
 
+KEPT_HINT = (
+    "winIDEA keeps the file list WFlash wrote. Fix the cause and press Flash again, flash by hand with "
+    "Debug > Download, or use Tools > Restore winIDEA files…. "
+)
+
 
 class Step(str, Enum):
     CONNECT = "Connecting to winIDEA"
+    BACKUP = "Saving the winIDEA file list"
+    WRITE = "Writing the file list to winIDEA"
+    CHECK = "Reading the file list back"
     VALIDATE = "Checking workspace entries"
     SET_PATHS = "Updating file paths"
     DOWNLOAD = "Downloading to external flash"
@@ -47,6 +65,11 @@ class FlashRequest:
     cal_file: str = ""  # CAL file name next to the workspace
     # Switch Debugger on: turns the ECU off and on, used by the adapter instead of a reset (B1, 2026-11-12).
     power_cycle: Callable[[], None] | None = None
+    # The file list path (spec 2026-12-21); without files, the older mapping path (until Task 14).
+    files: FileList | None = None
+    symbol_app: str = "App_M7"
+    program: bool = True  # False: Load to winIDEA, which writes the list and never programs
+    backups: BackupStore | None = None
 
 
 class FlashWorkflow:
@@ -62,8 +85,36 @@ class FlashWorkflow:
         self._on_step = on_step or (lambda step: None)
         self._on_progress = on_progress or (lambda percent, message: None)
         self._rollback_failed = False
+        self._written = False
 
     def run(self, req: FlashRequest, cancel: CancelToken) -> None:
+        if req.files is None:
+            self._check_mapping(req)
+        self._rollback_failed = False
+        self._written = False
+        try:
+            self._step(Step.CONNECT)
+            self.adapter.connect(req.instance_id)
+            try:
+                self.ctx.adapter_info = dict(self.adapter.get_info())
+                log.info("winIDEA: %s", self.ctx.adapter_info)
+                if req.files is not None:
+                    self._run_file_list(req, cancel)
+                else:
+                    self._run_connected(req, cancel)
+            finally:
+                self._disconnect()
+        except WFlashError as exc:
+            self._mark_failure(exc)
+            raise
+        except Exception as exc:
+            self.ctx.add_error(exc)
+            wrapped = FlashError(f"{type(exc).__name__}: {exc}")
+            self._mark_failure(wrapped)
+            raise wrapped from exc
+        self._step(Step.DONE)
+
+    def _check_mapping(self, req: FlashRequest) -> None:
         missing = [row.target for row in req.mapping if not row.ok]
         if missing:
             raise MappingError(
@@ -77,25 +128,32 @@ class FlashWorkflow:
                 hint="The artifact cache may have been cleared or pruned. Download the artifact again.",
             )
         self.ctx.mapping = [row.to_dict() for row in req.mapping]
-        self._rollback_failed = False
-        try:
-            self._step(Step.CONNECT)
-            self.adapter.connect(req.instance_id)
-            try:
-                self.ctx.adapter_info = dict(self.adapter.get_info())
-                log.info("winIDEA: %s", self.ctx.adapter_info)
-                self._run_connected(req, cancel)
-            finally:
-                self._disconnect()
-        except WFlashError as exc:
-            self._mark_rollback_failed(exc)
-            raise
-        except Exception as exc:
-            self.ctx.add_error(exc)
-            wrapped = FlashError(f"{type(exc).__name__}: {exc}")
-            self._mark_rollback_failed(wrapped)
-            raise wrapped from exc
-        self._step(Step.DONE)
+
+    def _run_file_list(self, req: FlashRequest, cancel: CancelToken) -> None:
+        """Back up, write, read back; then program unless it is a Load. No rollback on this path."""
+        files, app = req.files, req.symbol_app
+        workspace = self.ctx.adapter_info.get("workspace", "")
+        self._step(Step.BACKUP)
+        before = snapshot(self.adapter, app)
+        self.ctx.snapshot_lists("before", before)
+        if req.backups is not None:
+            req.backups.save_if_new(workspace, before)  # before the first write
+        cancel.raise_if_cancelled()
+        self._step(Step.WRITE)
+        self._written = True  # from here on an error leaves winIDEA with (part of) the new list
+        after = write_file_list(self.adapter, files, app, symbol_template(before))
+        self._step(Step.CHECK)
+        self.ctx.snapshot_lists("after_set", after)
+        check_written(files, after)
+        if req.backups is not None:
+            req.backups.record_written(workspace, after)  # only once the read-back matched
+        if not req.program:
+            log.info("Loaded the file list into winIDEA; nothing programmed")
+            return
+        cancel.raise_if_cancelled()
+        self._step(Step.DOWNLOAD)
+        self._download(req, cancel)
+        self._finish(req)
 
     def _run_connected(self, req: FlashRequest, cancel: CancelToken) -> None:
         self._step(Step.VALIDATE)
@@ -240,6 +298,11 @@ class FlashWorkflow:
             log.error("Snapshot after rollback failed: %s", exc)
             self.ctx.add_error(exc)
 
+    def _mark_failure(self, exc: WFlashError) -> None:
+        if self._written and not exc.hint.startswith(KEPT_HINT):
+            exc.hint = KEPT_HINT + exc.hint
+        self._mark_rollback_failed(exc)
+
     def _mark_rollback_failed(self, exc: WFlashError) -> None:
         if self._rollback_failed:
             exc.rollback_failed = True
@@ -255,3 +318,42 @@ class FlashWorkflow:
     def _step(self, step: Step) -> None:
         log.info("== %s ==", step.value)
         self._on_step(step)
+
+
+def restore_file_list(
+    adapter: WinIDEAAdapter,
+    instance_id: str,
+    workspace: str,
+    snap: dict,
+    on_step: Callable[[Step], None] | None = None,
+) -> None:
+    """Write a backup's lists back into winIDEA (Tools > Restore winIDEA files…); never programs.
+
+    Refuses before writing anything when winIDEA has another workspace open than the backup's.
+    """
+    step = on_step or (lambda s: None)
+    log.info("== %s ==", Step.CONNECT.value)
+    step(Step.CONNECT)
+    try:
+        adapter.connect(instance_id)
+        try:
+            actual = adapter.get_info().get("workspace", "")
+            if not _same_workspace(actual, workspace):
+                log.error("Backup of %s, winIDEA has %s open", workspace, actual)
+                raise WinIDEAError(
+                    f"This backup belongs to {PureWindowsPath(workspace).name}.",
+                    hint="Open that workspace in winIDEA, or choose another backup.",
+                )
+            log.info("== %s ==", Step.WRITE.value)
+            step(Step.WRITE)
+            restore_snapshot(adapter, snap)
+        finally:
+            try:
+                adapter.disconnect()
+            except Exception:
+                log.warning("Disconnect from winIDEA failed", exc_info=True)
+    except WFlashError:
+        raise
+    except Exception as exc:
+        raise FlashError(f"{type(exc).__name__}: {exc}") from exc
+    step(Step.DONE)
