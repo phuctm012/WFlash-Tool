@@ -41,6 +41,7 @@ Mục đích: xác minh API `isystem.connect` trên winIDEA 9.21 + workspace SAF
 | `pip install hidapi` rồi `python 18_usb_relay.py` | bo USB relay của bench 1 và 4: `hidapi` có nạp được không, liệt kê bo relay (VID/PID, serial), mở thiết bị (kể cả khi USB Relay Control đang mở), đọc trạng thái relay. Chỉ gửi lệnh hỏi `00 F1`. Không cần winIDEA | Không bật/tắt relay nào |
 | `python 19_umi1_paths.py` | workspace kiểu `UMI1` (Bench 1, winIDEA 9.21.324): thử đọc danh sách file Winbond dưới các gốc `/iOPEN/UMIConfig…`, `/iOPEN/Data.UMI1…`, `/iOPEN/UMI1…`, `/iOPEN/Cfg.SoC[0].BBS.UMI1…`, `/iOPEN/Data.UMI…`; in symbol file và tên thiết bị. Chạy được với `isystem.connect` 9.21.107 (Python 3.8) | Không (chỉ đọc) |
 | `python 20_add_remove_rows.py` | in tài liệu `addDynamicOption`/`removeDynamicOption`, liệt kê mọi dòng Download Files và Symbol Files với các trường. `--add-remove` (hỏi `YES`, **chỉ chạy trên bản copy workspace**): thêm một dòng tắt tick trỏ vào file giả, đọc lại, xoá đúng dòng đó, so các dòng cũ | Không tham số: không. `--add-remove`: sửa workspace rồi tự xoá; không flash |
+| `python 21_row_fields.py` | đọc file workspace (.xjrf): mọi trường mà mỗi dòng Download Files (Winbond) và Symbol Files lưu, rồi đọc lại từng trường bằng `getOptionStr` | Không (chỉ đọc) |
 | `python 11_find_examples.py` | tìm ví dụ và tài liệu `isystem.connect` trên máy, chép vào `results\examples` (không kết nối winIDEA) | Không |
 
 - Nhiều instance winIDEA: thêm `--instance <id>` (id lấy từ output 01).
