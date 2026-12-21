@@ -199,3 +199,41 @@ def test_a_saved_profiles_folder_is_ignored_and_never_written(tmp_path):
     assert loaded.resolved_profiles_dir() == st.bundled_profiles_dir()
     AppSettings(profiles_dir=str(tmp_path)).save(path)
     assert "profiles_dir" not in json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_part_row_fields_round_trip(tmp_path):
+    path = tmp_path / "s.json"
+    AppSettings(
+        part_local={"p.yaml#ffi": "C:/f.s3"}, part_offsets={"p.yaml#cal": "0x1000"},
+        part_ticks={"p.yaml#X.s3": '{"ffi": true}'}, local_files={"p.yaml": '{"programs": [], "symbols": []}'},
+        part_modes={"p.yaml#ffi": "local"},
+    ).save(path)
+    s = AppSettings.load(path)
+    assert s.part_local == {"p.yaml#ffi": "C:/f.s3"} and s.part_offsets == {"p.yaml#cal": "0x1000"}
+    assert s.part_ticks == {"p.yaml#X.s3": '{"ffi": true}'} and s.local_files == {"p.yaml": '{"programs": [], "symbols": []}'}
+    assert s.part_modes == {"p.yaml#ffi": "local"}
+
+
+def test_part_row_fields_are_type_checked(tmp_path):
+    path = tmp_path / "s.json"
+    path.write_text(json.dumps({"part_local": ["x"], "part_ticks": {"a": 1}, "last_profile": "p.yaml"}), encoding="utf-8")
+    s = AppSettings.load(path)
+    assert s.part_local == {} and s.part_ticks == {} and s.last_profile == "p.yaml"
+
+
+def test_app_keys_move_to_ffi_without_overwriting():
+    s = AppSettings(
+        part_repos={"p.yaml#app": "C:/a", "q.yaml#app": "C:/old", "q.yaml#ffi": "C:/new"},
+        part_projects={"p.yaml#app": "g/p"}, part_modes={"p.yaml#app": "manual"},
+        part_manual={"p.yaml#app": '{"x": 1}'},
+    )
+    s.migrate()
+    assert s.part_repos["p.yaml#ffi"] == "C:/a" and s.part_repos["q.yaml#ffi"] == "C:/new"
+    assert s.part_projects["p.yaml#ffi"] == "g/p" and s.part_modes["p.yaml#ffi"] == "manual"
+    assert s.part_manual["p.yaml#ffi"] == '{"x": 1}'
+
+
+def test_unknown_keys_in_an_old_file_are_ignored(tmp_path):
+    path = tmp_path / "s.json"
+    path.write_text(json.dumps({"some_removed_setting": 1, "last_profile": "p.yaml"}), encoding="utf-8")
+    assert AppSettings.load(path).last_profile == "p.yaml"
