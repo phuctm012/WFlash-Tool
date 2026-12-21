@@ -4,10 +4,12 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Callable, Protocol
 
+from wflash.core import xjrf
 from wflash.core.cancel import CancelToken
 from wflash.core.flash_plan import ProgramRow, SymbolRow
 from wflash.core.errors import CancelledError, FlashError, MappingError, WinIDEAError
@@ -96,6 +98,35 @@ class WinIDEAAdapter(Protocol):
     def set_program_row(self, index: int, path: str | None = None, tick: bool | None = None) -> None: ...
 
     def set_symbol_row(self, app_index: int, file_index: int, path: str | None = None, tick: bool | None = None) -> None: ...
+
+    # File lists: DOWNLOADS (the flash device's Download Files) or symbols_of(app) (an application's Symbol
+    # Files). Rows are dicts of field -> option string.
+    def list_fields(self, which: str) -> tuple[str, ...]: ...
+
+    def read_list(self, which: str) -> list[dict[str, str]]: ...
+
+    def add_item(self, which: str) -> int:
+        """Append a row with winIDEA's defaults and return its index."""
+        ...
+
+    def remove_item(self, which: str, index: int) -> None: ...
+
+    def set_field(self, which: str, index: int, field: str, value: str) -> None: ...
+
+
+DOWNLOADS = "downloads"
+# Round 23 (spike 21): a Winbond download row stores exactly these six fields.
+DOWNLOAD_FIELDS = ("Path", "Enabled", "Offset", "OffsetSub", "Partition", "Type")
+TICK_FIELD = {"downloads": "Enabled", "symbols": "Load"}
+
+
+def symbols_of(app: str) -> str:
+    return f"symbols:{app}"
+
+
+def tick_field(which: str) -> str:
+    """The field that holds a row's tick: "Enabled" for download rows, "Load" for symbol files."""
+    return TICK_FIELD[DOWNLOADS if which == DOWNLOADS else "symbols"]
 
 
 def create_adapter(kind: str) -> WinIDEAAdapter:
@@ -912,3 +943,123 @@ class RealWinIDEAAdapter:
             self._write_option(f"{row}.Path", path, f"symbol file {file_index}")
         if tick is not None:
             self._write_option(f"{row}.{SYMBOL_TICK_FIELD}", "true" if tick else "false", f"symbol file {file_index}")
+
+    # -- file lists (Round 22: add and remove rows, Round 23: the fields of a row) --
+    # UNVERIFIED: Rounds 22-23 ran on the UMIConfig root (bench 2) only; add, remove and write on the
+    # Data.UMI root (bench 1), and begin_program of a row added this way, are not observed yet.
+    def _list_label(self, which: str) -> str:
+        return "the download files" if which == DOWNLOADS else f"the symbol files of {which.split(':', 1)[1]}"
+
+    def _list_url(self, which: str) -> str:
+        if which == DOWNLOADS:
+            self._check_device()
+            return self._download_files()
+        app = which.split(":", 1)[1]
+        return f"{APPLICATIONS}[{self._app_index(app)}].SymbolFiles.File"
+
+    def _app_index(self, app: str) -> int:
+        """Index of the application named `app`: Name read until out of range, as read_symbol_rows does."""
+        for i in range(1000):
+            try:
+                name = self._read(f"{APPLICATIONS}[{i}].Name")
+            except ValueError as exc:
+                if _is_out_of_range(exc):
+                    break
+                raise
+            if name == app:
+                return i
+        raise WinIDEAError(f"The workspace has no application {app}.",
+                           hint="Check Debug > Configure Session in winIDEA: the profile's symbol_app must exist.")
+
+    def list_fields(self, which: str) -> tuple[str, ...]:
+        if which == DOWNLOADS:
+            return DOWNLOAD_FIELDS  # Round 23: exactly six fields
+        ic, _cmgr, ide = self._session()
+        try:
+            calls_log.debug("getPath WORKSPACE_FILE_NAME")
+            workspace = Path(ide.getPath(ic.CIDEController.WORKSPACE_FILE_NAME))
+            app_index = self._app_index(which.split(":", 1)[1])
+        except WinIDEAError:
+            raise
+        except Exception as exc:
+            raise self._fail(f"reading {self._list_label(which)}", exc) from exc
+        try:
+            # Round 23: the option API cannot list a symbol file's fields; the .xjrf holds them all.
+            fields = xjrf.symbol_fields(workspace, app_index)
+        except (OSError, ET.ParseError) as exc:
+            log.warning("Cannot read the symbol file fields from %s: %s", workspace, exc)
+            fields = ()
+        return tuple(dict.fromkeys(("Path", "Load", *fields)))
+
+    def read_list(self, which: str) -> list[dict[str, str]]:
+        try:
+            url = self._list_url(which)
+            fields = self.list_fields(which)
+            ide = self._session()[2]
+            calls_log.debug("getDynamicOptionSize %s", url)
+            size = ide.getDynamicOptionSize(url)  # Round 22
+            rows = []
+            for i in range(size):
+                row = {}
+                for field in fields:
+                    try:
+                        row[field] = self._read(f"{url}[{i}].{field}")  # Round 23: getOptionStr of every field
+                    except ValueError as exc:  # E_INVALIDARG: this row does not resolve the field
+                        log.debug("%s[%d].%s does not resolve: %s", url, i, field, exc)
+                rows.append(row)
+        except WinIDEAError:
+            raise
+        except Exception as exc:
+            raise self._fail(f"reading {self._list_label(which)}", exc) from exc
+        return rows
+
+    def add_item(self, which: str) -> int:
+        try:
+            url = self._list_url(which)
+            ide = self._session()[2]
+            calls_log.debug("getDynamicOptionSize %s", url)
+            size = ide.getDynamicOptionSize(url)
+            calls_log.debug("addDynamicOption %s", url)
+            index = ide.addDynamicOption(url)  # Round 22: appends with defaults, returns the new index
+        except WinIDEAError:
+            raise
+        except Exception as exc:
+            raise self._fail(f"adding a row to {self._list_label(which)}", exc) from exc
+        if index != size:
+            log.error("addDynamicOption %s returned %r with %d rows before", url, index, size)
+            raise WinIDEAError(
+                f"winIDEA added the new row at {index} instead of at the end ({size}).",
+                hint="Check the list in winIDEA, or use Tools > Restore winIDEA files….",
+            )
+        return index
+
+    def remove_item(self, which: str, index: int) -> None:
+        try:
+            url = self._list_url(which)
+            ide = self._session()[2]
+            calls_log.debug("getDynamicOptionSize %s", url)
+            size = ide.getDynamicOptionSize(url)
+        except WinIDEAError:
+            raise
+        except Exception as exc:
+            raise self._fail(f"reading {self._list_label(which)}", exc) from exc
+        if index < 0 or index >= size:  # Round 22: index -1 removes every item, so it never reaches winIDEA
+            raise WinIDEAError(f"Row {index} does not exist.",
+                               hint="Read the list again in WFlash; winIDEA may have changed it.")
+        calls_log.debug("removeDynamicOption %s %d", url, index)
+        try:
+            ide.removeDynamicOption(url, index)  # Round 22: the (url, index) form
+        except Exception as exc:
+            raise self._fail(f"removing row {index} of {self._list_label(which)}", exc) from exc
+
+    def set_field(self, which: str, index: int, field: str, value: str) -> None:
+        # Path, Enabled and Load: written and read back in spike 14 and Round 22.
+        # UNVERIFIED: setOption of any other field (Offset, OffsetSub, Partition, Type, Options.*) is not
+        # observed yet (Vòng 24); the read-back in _write_option still catches a value winIDEA did not keep.
+        try:
+            url = self._list_url(which)
+        except WinIDEAError:
+            raise
+        except Exception as exc:
+            raise self._fail(f"reading {self._list_label(which)}", exc) from exc
+        self._write_option(f"{url}[{index}].{field}", value, f"{field} of row {index}")

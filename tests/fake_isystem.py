@@ -9,6 +9,11 @@ DEVICE = "/iOPEN/UMIConfig.Devices.Devices[0]"
 DATA_UMI_DEVICE = "/iOPEN/Data.UMI.Devices.Devices[0]"  # workspace DD_05_02_01, bench 1 (spike 19)
 WORKSPACE = "C:/ws/SUZ_7G5_M7.xjrf"
 RMS = "E_INVALIDARG: Invalid parameter. /   [CIDEController.cpp, 744], error code: -2147024809\n"
+# Round 22: the fields of a row added with addDynamicOption. Round 23: a download row has exactly six.
+DOWNLOAD_DEFAULTS = {"Path": "", "Enabled": "true", "Offset": "0x0", "OffsetSub": "0x0", "Partition": "0", "Type": "Auto"}
+# The last value was not observed for a new row: it is set so the copy of App_M7's "Virtual" is exercised.
+SYMBOL_DEFAULTS = {"Path": "", "Load": "true", "Options.Offset": "0x0", "Options.LoadSymbols": "false",
+                   "Options.LoadCode": "false", "Options.Elf.LoadCodeFrom": "Program Headers - Physical"}
 
 
 def default_options() -> dict[str, str]:
@@ -25,8 +30,12 @@ def default_options() -> dict[str, str]:
         f"{DEVICE}.DownloadFiles[2].Path": "20260623_CAL_T008.sre",
         f"{DEVICE}.DownloadFiles[2].Enabled": "true",
         f"{DEVICE}.DownloadFiles[2].Offset": "0x0",
+        **{f"{DEVICE}.DownloadFiles[{i}].{field}": value for i in range(3)
+           for field, value in (("OffsetSub", "0x0"), ("Partition", "0"), ("Type", "Auto"))},
         "/IDE/System.Debug.Applications[0].Name": "App_M7",
         "/IDE/System.Debug.Applications[0].SymbolFiles.File[0].Path": "../debug/out/bin/Radar_SUZ05_Gen7.elf",
+        "/IDE/System.Debug.Applications[0].SymbolFiles.File[0].Load": "true",
+        "/IDE/System.Debug.Applications[0].SymbolFiles.File[0].Options.Elf.LoadCodeFrom": "Program Headers - Virtual",
         "/IDE/System.Debug.Applications[1].Name": "App_BBE",
         "/IDE/System.Debug.Applications[1].SymbolFiles.File[0].Path": "BBE_Core_Gen7.elf",
         "/IDE/System.Debug.Applications[2].Name": "App_A53",
@@ -50,6 +59,8 @@ class World:
         self.routing_lost = False
         self.set_error: Exception | None = None
         self.set_stores: str | None = None  # store this instead of the value given
+        self.add_error: Exception | None = None  # raised by addDynamicOption
+        self.remove_error: Exception | None = None  # raised by removeDynamicOption
         self.begin_program_error: Exception | None = None
         self.begin_program_hook = lambda: None
         self.stopped_after_reset = True
@@ -162,6 +173,38 @@ def build_module(world: World) -> types.ModuleType:
                     raise ValueError(RMS + f"    __StringOut__: Cannot resolve path: {url}")
                 return 1
             return _size_of(world, url)
+
+        def addDynamicOption(self, url, index=-1):
+            self._check()
+            world.calls.append(f"addDynamicOption {url} {index}")
+            if world.add_error:
+                raise world.add_error
+            if url.endswith("]"):
+                raise ValueError(RMS + f"    __StringOut__: Not a container: {url}")
+            assert index == -1, "WFlash only appends"
+            new = _size_of(world, url)
+            defaults = DOWNLOAD_DEFAULTS if url.endswith("DownloadFiles") else SYMBOL_DEFAULTS
+            for field, value in defaults.items():
+                world.options[f"{url}[{new}].{field}"] = value
+            return new
+
+        def removeDynamicOption(self, url, index):
+            self._check()
+            world.calls.append(f"removeDynamicOption {url} {index}")
+            if world.remove_error:
+                raise world.remove_error
+            if url.endswith("]"):
+                raise ValueError(RMS + f"    __StringOut__: Not a container: {url}")
+            assert index >= 0, "index -1 removes every item: WFlash must never pass it"
+            size = _size_of(world, url)
+            rows = [{k[len(f"{url}[{i}]."):]: v for k, v in world.options.items() if k.startswith(f"{url}[{i}].")}
+                    for i in range(size)]
+            for k in [k for k in world.options if k.startswith(f"{url}[")]:
+                del world.options[k]
+            del rows[index]
+            for i, row in enumerate(rows):
+                for field, value in row.items():
+                    world.options[f"{url}[{i}].{field}"] = value
 
         def getOptionJSON(self, url):
             raise AssertionError("getOptionJSON must never be called")

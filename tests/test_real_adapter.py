@@ -3,9 +3,9 @@ import sys
 
 import pytest
 
-from tests.fake_isystem import WORKSPACE, World, install
+from tests.fake_isystem import DATA_UMI_DEVICE, DEVICE, WORKSPACE, World, install, use_data_umi_root
 from wflash.core.errors import WinIDEAError
-from wflash.core.winidea_adapter import RealWinIDEAAdapter
+from wflash.core.winidea_adapter import DOWNLOAD_FIELDS, DOWNLOADS, RealWinIDEAAdapter, symbols_of, tick_field
 
 
 @pytest.fixture
@@ -958,3 +958,138 @@ def test_no_device_root_is_a_short_winidea_error(connected, world):
     with pytest.raises(WinIDEAError) as err:
         connected.read_programs()
     assert "reading the download files" in str(err.value)
+
+
+# -- list API (Round 22: add/remove rows, Round 23: fields of a row) --
+SYMBOLS_M7 = "/IDE/System.Debug.Applications[0].SymbolFiles.File"
+SYMBOL_XJRF = """<?xml version="1.0"?>
+<Workspace><Applications>
+  <__.0><Name>App_M7</Name><SymbolFiles><File>
+    <__.0><Path>a.elf</Path><Load>true</Load><Options><Elf><LoadCodeFrom>V</LoadCodeFrom></Elf></Options></__.0>
+  </File></SymbolFiles></__.0>
+</Applications></Workspace>
+"""
+
+
+def test_list_names_and_tick_fields():
+    assert DOWNLOAD_FIELDS == ("Path", "Enabled", "Offset", "OffsetSub", "Partition", "Type")
+    assert symbols_of("App_M7") == "symbols:App_M7"
+    assert tick_field(DOWNLOADS) == "Enabled"
+    assert tick_field(symbols_of("App_BBE")) == "Load"
+
+
+def test_read_list_of_downloads_returns_the_six_fields_of_every_row(connected):
+    rows = connected.read_list(DOWNLOADS)
+    assert len(rows) == 3
+    assert all(tuple(row) == DOWNLOAD_FIELDS for row in rows)
+    assert rows[0] == {"Path": "Radar_SUZ05_Gen7.s3", "Enabled": "false", "Offset": "0x1AA000",
+                       "OffsetSub": "0x0", "Partition": "0", "Type": "Auto"}
+
+
+def test_read_list_leaves_out_a_field_a_row_does_not_resolve(connected, world, tmp_path):
+    world.workspace = str(tmp_path / "missing.xjrf")
+    rows = connected.read_list(symbols_of("App_M7"))
+    assert rows == [{"Path": "../debug/out/bin/Radar_SUZ05_Gen7.elf", "Load": "true"}]
+    assert connected.read_list(symbols_of("App_BBE")) == [{"Path": "BBE_Core_Gen7.elf"}]
+
+
+def test_add_item_appends_and_returns_the_old_size(connected, world):
+    assert connected.add_item(DOWNLOADS) == 3
+    assert f"addDynamicOption {DEVICE}.DownloadFiles -1" in world.calls
+    assert connected.read_list(DOWNLOADS)[3] == {"Path": "", "Enabled": "true", "Offset": "0x0",
+                                                 "OffsetSub": "0x0", "Partition": "0", "Type": "Auto"}
+    assert connected.add_item(symbols_of("App_M7")) == 1
+    assert world.options[f"{SYMBOLS_M7}[1].Load"] == "true"
+
+
+def test_add_item_refuses_when_winidea_puts_the_row_elsewhere(connected, world, monkeypatch):
+    ide = connected._ide
+    monkeypatch.setattr(ide, "addDynamicOption", lambda url, index=-1: 0, raising=False)
+    with pytest.raises(WinIDEAError) as err:
+        connected.add_item(DOWNLOADS)
+    assert "0" in str(err.value) and "3" in str(err.value)
+    assert "Restore winIDEA files" in err.value.hint
+
+
+def test_add_item_failure_is_short_and_keeps_the_cause(connected, world):
+    world.add_error = ValueError("E_FAIL fpcErrCode=0x39")
+    with pytest.raises(WinIDEAError) as err:
+        connected.add_item(DOWNLOADS)
+    assert "0x39" not in str(err.value)
+    assert isinstance(err.value.__cause__, ValueError)
+
+
+def test_remove_item_shifts_the_rows_after_it_down(connected, world):
+    before = connected.read_list(DOWNLOADS)
+    connected.remove_item(DOWNLOADS, 1)
+    assert f"removeDynamicOption {DEVICE}.DownloadFiles 1" in world.calls
+    assert connected.read_list(DOWNLOADS) == [before[0], before[2]]
+
+
+@pytest.mark.parametrize("index", [-1, 3])
+def test_remove_item_refuses_a_row_that_does_not_exist(connected, world, index):
+    with pytest.raises(WinIDEAError) as err:
+        connected.remove_item(DOWNLOADS, index)
+    assert f"Row {index} does not exist" in str(err.value)
+    assert not any(call.startswith("removeDynamicOption") for call in world.calls)
+
+
+def test_remove_item_failure_goes_through_the_short_message(connected, world):
+    world.remove_error = AttributeError("ICONNECT_E_ROUTING: can not access winIDEA.")
+    with pytest.raises(WinIDEAError) as err:
+        connected.remove_item(DOWNLOADS, 0)
+    assert "Connection to winIDEA lost" in str(err.value)
+
+
+def test_set_field_writes_and_reads_back(connected, world):
+    connected.set_field(DOWNLOADS, 2, "Enabled", "false")
+    assert world.options[f"{DEVICE}.DownloadFiles[2].Enabled"] == "false"
+    connected.set_field(symbols_of("App_A53"), 1, "Path", "Z:/new.elf")
+    assert world.options["/IDE/System.Debug.Applications[2].SymbolFiles.File[1].Path"] == "Z:/new.elf"
+
+
+def test_set_field_raises_when_winidea_stores_something_else(connected, world):
+    world.set_stores = "other"
+    with pytest.raises(WinIDEAError):
+        connected.set_field(DOWNLOADS, 0, "Offset", "0x10")
+
+
+def test_symbols_of_resolves_the_application_index(connected, world):
+    connected.add_item(symbols_of("App_M7"))
+    assert f"addDynamicOption {SYMBOLS_M7} -1" in world.calls
+
+
+def test_an_unknown_application_raises_with_the_hint(connected):
+    with pytest.raises(WinIDEAError) as err:
+        connected.read_list(symbols_of("App_X"))
+    assert "App_X" in str(err.value)
+    assert "symbol_app" in err.value.hint
+
+
+def test_list_fields_reads_the_symbol_fields_from_the_workspace_file(connected, world, tmp_path):
+    xjrf = tmp_path / "ws.xjrf"
+    xjrf.write_text(SYMBOL_XJRF, encoding="utf-8")
+    world.workspace = str(xjrf)
+    assert connected.list_fields(symbols_of("App_M7")) == ("Path", "Load", "Options.Elf.LoadCodeFrom")
+    assert connected.list_fields(DOWNLOADS) == DOWNLOAD_FIELDS
+    assert connected.read_list(symbols_of("App_M7")) == [{
+        "Path": "../debug/out/bin/Radar_SUZ05_Gen7.elf", "Load": "true",
+        "Options.Elf.LoadCodeFrom": "Program Headers - Virtual",
+    }]
+
+
+def test_list_fields_without_the_workspace_file_logs_and_keeps_path_and_load(connected, world, tmp_path, caplog):
+    world.workspace = str(tmp_path / "missing.xjrf")
+    with caplog.at_level(logging.WARNING, logger="wflash"):
+        assert connected.list_fields(symbols_of("App_M7")) == ("Path", "Load")
+    assert "Cannot read the symbol file fields" in caplog.text
+
+
+def test_list_calls_work_on_the_data_umi_root(connected, world):
+    use_data_umi_root(world)
+    assert len(connected.read_list(DOWNLOADS)) == 3
+    assert connected.add_item(DOWNLOADS) == 3
+    connected.set_field(DOWNLOADS, 3, "Path", "C:/x.s3")
+    assert world.options[f"{DATA_UMI_DEVICE}.DownloadFiles[3].Path"] == "C:/x.s3"
+    connected.remove_item(DOWNLOADS, 0)
+    assert len(connected.read_list(DOWNLOADS)) == 3
