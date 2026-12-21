@@ -44,10 +44,20 @@ def test_missing_parts_rejected(tmp_path):
         load_profile(write(tmp_path, "name: P\ngitlab: {project: g/p}\n"))
 
 
-@pytest.mark.parametrize("old_key", ["programs", "applications", "sources"])
-def test_keys_of_the_path_only_flow_are_rejected(tmp_path, old_key):
-    with pytest.raises(ProfileError, match=old_key):
+@pytest.mark.parametrize("old_key", ["targets", "sources", "programs", "applications", "winidea_entry"])
+def test_keys_of_the_path_only_flow_are_rejected_with_a_hint(tmp_path, old_key):
+    with pytest.raises(ProfileError) as info:
         load_profile(write(tmp_path, MINIMAL + f"{old_key}: []\n"))
+    assert str(info.value) == "This profile uses the format from before 2026-12-21."
+    assert info.value.hint == "Rewrite it with a parts: block; see profiles/suz05.yaml."
+
+
+def test_an_old_profile_without_parts_gets_the_same_hint(tmp_path):
+    old = "name: P\ngitlab: {project: g/p}\nprograms:\n  - {winidea_entry: App.s3, file_pattern: '*.s3'}\n"
+    with pytest.raises(ProfileError) as info:
+        load_profile(write(tmp_path, old))
+    assert str(info.value) == "This profile uses the format from before 2026-12-21."
+    assert "parts:" in info.value.hint
 
 
 def test_unknown_key_rejected(tmp_path):

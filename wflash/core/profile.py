@@ -8,6 +8,9 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from wflash.core.errors import ProfileError
+from wflash.core.logging_setup import get_logger
+
+log = get_logger("profile")
 
 
 PartRole = Literal["ffi", "cal", "bm", "fbl", "hps"]
@@ -145,6 +148,10 @@ class Profile(_Strict):
         raise ProfileError(f"Unknown build '{name}' in profile {self.name}")
 
 
+# Top-level keys of the profile format before the part rows (2026-12-21).
+OLD_FORMAT_KEYS = frozenset({"targets", "sources", "programs", "applications", "winidea_entry"})
+
+
 def load_profile(path: Path) -> Profile:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -154,6 +161,11 @@ def load_profile(path: Path) -> Profile:
         raise ProfileError(f"Invalid YAML in {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ProfileError(f"Profile {path} must be a mapping at the top level")
+    old = sorted(OLD_FORMAT_KEYS & data.keys())
+    if old:
+        log.warning("Profile %s uses keys of the old format: %s", path, ", ".join(old))
+        raise ProfileError("This profile uses the format from before 2026-12-21.",
+                           hint="Rewrite it with a parts: block; see profiles/suz05.yaml.")
     try:
         return Profile.model_validate(data)
     except ValidationError as exc:
