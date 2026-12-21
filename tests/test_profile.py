@@ -146,10 +146,11 @@ def test_suz05_profile_declares_builds_in_flash_order():
     profile = load_profile(ROOT / "profiles" / "suz05.yaml")
     assert [p.role for p in profile.programs] == ["ffi", "cal", "bm", "fbl"]
     assert profile.programs[3].offset == 0xF1000
-    assert profile.build("strx_3p5mb_no_HTSM").bm_job == "build_STRX_3P5MB"
+    assert {b.bm_job for b in profile.builds} == {"build"}  # one BM job for every variant (user, 2026-12-21)
+    assert "strx_3p5mb_no_HTSM" not in [b.name for b in profile.builds]
     assert profile.build("stingray_uds27_bypass").elf_job == "build_STINGRAY_3P5MB_UDS27_BYPASS"
     assert profile.debug_sources["fbl"].job == "build"
-    assert len(profile.builds) == 4
+    assert len(profile.builds) == 3
 
 
 BUILDS = """

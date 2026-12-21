@@ -173,7 +173,7 @@ class FakeGitLabSession:
         if path.startswith("/projects/") and path.endswith("/SUZ05_FBL_Flash_Boot_Loader-Impl"):
             return self._response(200, {"id": FBL_PROJECT_ID})
         for pid, job_id, name, files in (
-            (BM_PROJECT_ID, BM_JOB, "build_STINGRAY_3P5MB",
+            (BM_PROJECT_ID, BM_JOB, "build",
              {f"out/bin/{BM_BIN}": b"B", "out/bin/Radar_SUZ05_Gen7_BM.elf": b"E"}),
             (FBL_PROJECT_ID, FBL_JOB, "build", {f"out/bin/{FBL_BIN}": b"F", "out/bin/Radar_SUZ05_Gen7_FBL.elf": b"E"}),
         ):
