@@ -299,3 +299,20 @@ def test_gui_part_clear_source_saves_not_set(qtbot, host, repo):
     assert part.source == NOT_SET and part.loaded == {}
     assert host.settings.part_modes[f"{PROFILE_FILE}#ffi"] == NOT_SET
     assert part.program_row(True, 0).state is State.NOT_SET
+
+
+def test_gui_part_load_never_prunes_another_parts_loaded_artifact(qtbot, host):
+    """The download folder keeps one entry here: a load of FFI must not delete HPS's loaded files."""
+    host.settings.max_cached_jobs = 1
+    hps = make_part(host, "hps")
+    host.parts = {"hps": hps}
+    hps.set_manual_source("", FAKE_COMMIT_SHA, "main")
+    wait_state(qtbot, hps, State.READY)
+    hps_folder = hps.loaded["program"][0]
+    ffi = make_part(host, "ffi")
+    host.parts["ffi"] = ffi
+    ffi.set_manual_source("", FAKE_COMMIT_SHA, "main")
+    wait_state(qtbot, ffi, State.READY)
+    assert (hps_folder / MARKER).is_file()
+    assert hps.program_row(True, 0).path.is_file()
+    assert all((path / MARKER).is_file() for path, _src in ffi.loaded.values())

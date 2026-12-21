@@ -158,6 +158,10 @@ class MainWindow(PartRowsMixin, SourceDialogMixin, FlashMixin, LogPanelMixin, Me
         return (any(part.busy() for part in self.parts.values()) or self._checkout_dialog.busy()
                 or self._source_dialog.busy())
 
+    def loaded_artifact_folders(self) -> list[Path]:
+        """Every part's loaded download-folder entries: a part's load never prunes them."""
+        return [folder for part in self.parts.values() for folder in part.loaded_folders()]
+
     def _watch_parts(self) -> None:
         """Their downloads and pipeline waits on the Flash bar while no flash runs (spec 4.4)."""
         for part in self.parts.values():

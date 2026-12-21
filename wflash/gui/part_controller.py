@@ -479,12 +479,15 @@ class PartController(QObject):
         artifacts = self._artifacts()
         keys = [name for name, _job in artifacts]
         rels = [self._cache_rel(name, job, sha, ref, build) for name, job in artifacts]
+        # Every part's loaded folders, read here on the GUI thread: the cache prune of this load
+        # must not delete what another part (or this one, until it is replaced) shows and flashes.
+        loaded = list(self.host.loaded_artifact_folders())
         self._load_for = key
         self._show_status(f"Looking for {', '.join(key[1])} of {sha[:SHORT]}…")
         self._load_key = self.host._workers.start(
             f"part-load-{self.role}",
             partial(_load_commit, self.host._client_factory, self.host.gitlab_settings(), key[2], sha,
-                    list(key[1]), keys, rels),
+                    list(key[1]), keys, rels, loaded),
             on_succeeded=self._on_loaded, on_failed=self._on_load_failed,
             on_finished=self._on_worker_finished, on_progress=self._on_progress,
         )
@@ -603,6 +606,10 @@ class PartController(QObject):
         self._show_status()
         return True
 
+    def loaded_folders(self) -> list[Path]:
+        """The download-folder entries this part's rows use now."""
+        return [path for path, _source in self.loaded.values()]
+
     # -- life cycle ---------------------------------------------------------------------
     def abort(self) -> None:
         """Drop pending results and stop waiting (profile change, close). Rule 4: bump first."""
@@ -619,15 +626,19 @@ def _read_repo(path: Path, _ctx: WorkerContext) -> RepoState:
 
 
 def _load_commit(client_factory, settings, project: str, sha: str, jobs: list[str], keys: list[str],
-                 rels: list[PurePath], ctx: WorkerContext):
-    """Worker: the named jobs of the commit's newest good pipeline, into folders named after them."""
+                 rels: list[PurePath], loaded: list[Path], ctx: WorkerContext):
+    """Worker: the named jobs of the commit's newest good pipeline, into folders named after them.
+
+    `loaded` are the folders the parts show now (absolute: the cache root joined with one stays it);
+    the cache prune keeps them as well as this load's other folders.
+    """
     client = client_factory(settings)
     project_id = client.get_project_id(project)
     rows = find_commit_jobs(client, project_id, sha, jobs, cancel=ctx.cancel)
     cache = NamedArtifactCache(settings.resolved_cache_dir(), settings.max_cached_jobs)
     results = []
     for key, row, rel in zip(keys, rows, rels):
-        keep = [other for other in rels if other != rel]
+        keep = [*(other for other in rels if other != rel), *loaded]
 
         def on_bytes(done: int, total: int, row=row) -> None:
             text = f"Downloading {row.job_name} artifact ({sha[:SHORT]})"

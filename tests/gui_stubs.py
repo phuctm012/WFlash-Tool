@@ -358,6 +358,9 @@ class HostWindow(QMainWindow):
         return self.flashing
 
     # Host of PartController (MainWindow provides the same from Task 13 on).
+    def loaded_artifact_folders(self) -> list[Path]:
+        return [folder for part in getattr(self, "parts", {}).values() for folder in part.loaded_folders()]
+
     def current_build(self):
         profile = self.profile
         if profile is None or not profile.builds:
