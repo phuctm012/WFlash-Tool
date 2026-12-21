@@ -414,3 +414,25 @@ def test_gui_source_prepare_does_not_search_for_the_previous_page(qtbot, env):
     assert not dialog.busy() and session.count("/repository/branches") == before
     assert dialog.ui.label_sourceError.isHidden()
     dialog.reject()
+
+
+def test_gui_source_clicking_the_current_choice_keeps_it(qtbot, env):
+    """The choices are one exclusive group of their own: clicking the checked one keeps it, and
+    neither the choices nor the find-mode radios uncheck each other (stress test, 2026-12-21)."""
+    window = open_window(qtbot, env)
+    dialog = open_dialog(qtbot, window, "ffi")
+    find_commit(qtbot, dialog, FAKE_COMMIT_SHA[:8])
+    ok_button(dialog).click()
+    dialog = open_dialog(qtbot, window, "ffi")  # Manual, find mode By commit
+    assert dialog.ui.pushButton_choiceManual.isChecked() and dialog.ui.radioButton_findCommit.isChecked()
+    dialog.ui.pushButton_choiceManual.click()
+    assert dialog.ui.pushButton_choiceManual.isChecked()
+    assert dialog.ui.stackedWidget_source.currentWidget() is dialog.ui.page_manual
+    assert dialog.ui.radioButton_findCommit.isChecked()
+    dialog.reject()
+    dialog = open_dialog(qtbot, window, "bm")  # not set: Commit, find mode Branch / tag
+    assert dialog.ui.pushButton_choiceCommit.isChecked() and not dialog.ui.pushButton_choiceManual.isChecked()
+    assert dialog.ui.radioButton_findRef.isChecked()
+    dialog.ui.pushButton_choiceCommit.click()
+    assert dialog.ui.pushButton_choiceCommit.isChecked()
+    dialog.reject()

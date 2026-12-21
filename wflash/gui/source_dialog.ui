@@ -30,9 +30,9 @@
        <property name="checkable">
         <bool>true</bool>
        </property>
-       <property name="autoExclusive">
-        <bool>true</bool>
-       </property>
+       <attribute name="buttonGroup">
+        <string notr="true">buttonGroup_sourceChoice</string>
+       </attribute>
        <property name="sizePolicy">
         <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
          <horstretch>0</horstretch>
@@ -49,9 +49,9 @@
        <property name="checkable">
         <bool>true</bool>
        </property>
-       <property name="autoExclusive">
-        <bool>true</bool>
-       </property>
+       <attribute name="buttonGroup">
+        <string notr="true">buttonGroup_sourceChoice</string>
+       </attribute>
        <property name="sizePolicy">
         <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
          <horstretch>0</horstretch>
@@ -68,9 +68,9 @@
        <property name="checkable">
         <bool>true</bool>
        </property>
-       <property name="autoExclusive">
-        <bool>true</bool>
-       </property>
+       <attribute name="buttonGroup">
+        <string notr="true">buttonGroup_sourceChoice</string>
+       </attribute>
        <property name="sizePolicy">
         <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
          <horstretch>0</horstretch>
@@ -376,4 +376,7 @@
  </widget>
  <resources />
  <connections />
+ <buttongroups>
+  <buttongroup name="buttonGroup_sourceChoice" />
+ </buttongroups>
 </ui>

@@ -15,11 +15,11 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QComboBox,
-    QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout,
-    QHeaderView, QLabel, QLineEdit, QPushButton,
-    QRadioButton, QSizePolicy, QStackedWidget, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QButtonGroup,
+    QComboBox, QDialog, QDialogButtonBox, QGridLayout,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QPushButton, QRadioButton, QSizePolicy, QStackedWidget,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 class Ui_SourceDialog(object):
     def setupUi(self, SourceDialog):
@@ -32,9 +32,11 @@ class Ui_SourceDialog(object):
         self.horizontalLayout_sourceChoice = QHBoxLayout()
         self.horizontalLayout_sourceChoice.setObjectName(u"horizontalLayout_sourceChoice")
         self.pushButton_choiceCommit = QPushButton(SourceDialog)
+        self.buttonGroup_sourceChoice = QButtonGroup(SourceDialog)
+        self.buttonGroup_sourceChoice.setObjectName(u"buttonGroup_sourceChoice")
+        self.buttonGroup_sourceChoice.addButton(self.pushButton_choiceCommit)
         self.pushButton_choiceCommit.setObjectName(u"pushButton_choiceCommit")
         self.pushButton_choiceCommit.setCheckable(True)
-        self.pushButton_choiceCommit.setAutoExclusive(True)
         sizePolicy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         sizePolicy.setHorizontalStretch(0)
         sizePolicy.setVerticalStretch(0)
@@ -44,18 +46,18 @@ class Ui_SourceDialog(object):
         self.horizontalLayout_sourceChoice.addWidget(self.pushButton_choiceCommit)
 
         self.pushButton_choiceManual = QPushButton(SourceDialog)
+        self.buttonGroup_sourceChoice.addButton(self.pushButton_choiceManual)
         self.pushButton_choiceManual.setObjectName(u"pushButton_choiceManual")
         self.pushButton_choiceManual.setCheckable(True)
-        self.pushButton_choiceManual.setAutoExclusive(True)
         sizePolicy.setHeightForWidth(self.pushButton_choiceManual.sizePolicy().hasHeightForWidth())
         self.pushButton_choiceManual.setSizePolicy(sizePolicy)
 
         self.horizontalLayout_sourceChoice.addWidget(self.pushButton_choiceManual)
 
         self.pushButton_choiceLocal = QPushButton(SourceDialog)
+        self.buttonGroup_sourceChoice.addButton(self.pushButton_choiceLocal)
         self.pushButton_choiceLocal.setObjectName(u"pushButton_choiceLocal")
         self.pushButton_choiceLocal.setCheckable(True)
-        self.pushButton_choiceLocal.setAutoExclusive(True)
         sizePolicy.setHeightForWidth(self.pushButton_choiceLocal.sizePolicy().hasHeightForWidth())
         self.pushButton_choiceLocal.setSizePolicy(sizePolicy)
 

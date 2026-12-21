@@ -156,7 +156,10 @@ def test_gui_generated_modules_import(qapp):
     source_ui = Ui_SourceDialog()
     source_ui.setupUi(source)
     assert source.minimumWidth() == 640
-    assert [b.isCheckable() and b.autoExclusive() for b in (source_ui.pushButton_choiceCommit, source_ui.pushButton_choiceManual, source_ui.pushButton_choiceLocal)] == [True] * 3
+    # A group of their own: autoExclusive would also count the find-mode radios inside the dialog.
+    choices = (source_ui.pushButton_choiceCommit, source_ui.pushButton_choiceManual, source_ui.pushButton_choiceLocal)
+    assert source_ui.buttonGroup_sourceChoice.exclusive()
+    assert [b.isCheckable() and b.group() is source_ui.buttonGroup_sourceChoice for b in choices] == [True] * 3
     assert source_ui.horizontalLayout_sourceChoice.stretch(0) == 1
     assert source_ui.label_sourceError.isHidden()
     assert [source_ui.tableWidget_jobs.horizontalHeaderItem(i).text() for i in range(3)] == ["Job", "Commit", "Finished"]
