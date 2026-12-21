@@ -597,6 +597,35 @@ Bench 1: winIDEA **9.21.324**, workspace `C:/Data/SUZ05/WinIdea_DD_05_02_01/STRX
 
 Not known: whether the difference comes from the winIDEA version or from the workspace (it was created with another layout); `/iOPEN/Data.UMI...` has not been tried on bench 2. **Change:** the adapter tries `DEVICE_ROOTS` in order (`UMIConfig` first, the root proven on bench 2) and keeps the first that resolves for the session, reads and writes alike. `setOption` under `Data.UMI` has not been observed yet.
 
+## Round 22: adding and removing download and symbol rows (spike 20, 2026-12-21)
+
+`spike/20_add_remove_rows.py` on Bench 2, workspace `WinIdea_DD_05_04_01/.../SUZ_7G5_M7.xjrf`, `isystem.connect` 9.26.11 (device root `/iOPEN/UMIConfig`). Nothing was programmed.
+
+Signatures (docstrings, since 9.12.288):
+
+- `CIDEController.addDynamicOption(optionUrl, index=-1) -> int`: adds an item with default values; `-1` appends. Returns the new index.
+- `CIDEController.removeDynamicOption(optionUrl, index)`: **index `-1` removes every item**. WFlash must never pass `-1` or a computed index it has not checked.
+- `getDynamicOptions(urlBase, elementName, StrVector)` reads one field of every item. `commitOptions` is deprecated and "terminates debugging session in most cases": never call it.
+
+Observed:
+
+| Call | Result |
+|---|---|
+| `addDynamicOption("/iOPEN/UMIConfig.Devices.Devices[0].DownloadFiles")` | `6` (6 rows before), size 7 |
+| new download row | `Path ''`, **`Enabled 'true'`**, `Offset '0x0'`, `Type 'Auto'` |
+| `setOption([6].Enabled, 'false')`, `setOption([6].Path, <abs path>)` | read back as written |
+| `removeDynamicOption(".../DownloadFiles[6]")` | `ValueError E_INVALIDARG`, `Not a container: ...DownloadFiles[6]` |
+| `removeDynamicOption(".../DownloadFiles", 6)` | `None`, size 6, rows 0-5 identical to before |
+| `addDynamicOption("/IDE/System.Debug.Applications[0].SymbolFiles.File")` | `2`, size 3 |
+| new symbol row | `Path ''`, **`Load 'true'`**, `Options.Offset '0x0'`, `Options.LoadSymbols 'false'`, `Options.LoadCode 'false'` |
+| `removeDynamicOption(".../SymbolFiles.File", 2)` | `None`, size 2, rows identical |
+
+Fields of a download row: `Path`, `Enabled`, `Offset` (hex string such as `'0x1AA000'`), `Type` (`'Auto'` on every row seen). `Format`, `FileFormat`, `Size`, `Options.Offset` do not exist. Fields of a symbol file: `Path`, `Load`, `Options.Offset`, `Options.LoadSymbols`, `Options.LoadCode`; no `Offset` or `Type`. Applications on this workspace: `App_M7`, `App_BBE`, `App_A53`. Rows also hold `.cara` files (row 5, offset `0x682000`).
+
+Consequences: a new row is ticked by default, so WFlash sets the tick before the path. Add appends and does not move the other rows; removing by index shifts the rows after it, so remove from the highest index down.
+
+Not verified yet: that `begin_program` programs a row added this way; whether winIDEA keeps added rows after the workspace is saved and reopened; the `Data.UMI` root (Bench 1).
+
 ## Open questions
 
 1. **Version mismatch.** `isystem.connect` 9.26.11 against winIDEA 9.21.408. Connect, read, download, reset and run all worked, but `CLAUDE.md` requires the versions to match. Is there a Python SDK package under `C:/Data/_Devtools/Winidea408/` (9.21.408)? If yes, install it and re-run 01 to confirm nothing changes.
