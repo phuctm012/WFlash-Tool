@@ -1028,7 +1028,7 @@ class RealWinIDEAAdapter:
         if index != size:
             log.error("addDynamicOption %s returned %r with %d rows before", url, index, size)
             raise WinIDEAError(
-                f"winIDEA added the new row at {index} instead of at the end ({size}).",
+                f"winIDEA added the new row at {index} instead of at the end ({size}); that row stays in the list.",
                 hint="Check the list in winIDEA, or use Tools > Restore winIDEA files….",
             )
         return index

@@ -48,3 +48,14 @@ def test_errors_reach_the_caller(tmp_path):
     broken.write_text("<a><b></a>", encoding="utf-8")
     with pytest.raises(ET.ParseError):
         symbol_fields(broken, 0)
+
+
+def test_empty_nested_lists_are_not_fields(tmp_path):
+    path = tmp_path / "ws.xjrf"
+    path.write_text("""<?xml version="1.0"?>
+<Workspace><Applications><__.0><Name>App_M7</Name><SymbolFiles><File>
+  <__.0><Path>a.elf</Path><PreProcessor><ExplicitFiles/><Mode>None</Mode></PreProcessor>
+    <Association><Associations></Associations></Association></__.0>
+</File></SymbolFiles></__.0></Applications></Workspace>
+""", encoding="utf-8")
+    assert symbol_fields(path, 0) == ("Path", "PreProcessor.Mode")
