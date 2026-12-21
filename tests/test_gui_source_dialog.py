@@ -364,3 +364,53 @@ def test_gui_thread_source_closing_mid_request_leaves_no_worker(qtbot, env):
     qtbot.wait(100)  # a queued result, if any, is dropped as stale
     assert dialog.ui.tableWidget_jobs.rowCount() == 0
     assert window.parts["ffi"].source == NOT_SET
+
+
+def start_slow_find(qtbot, env):
+    session = RefSession(delay_s=0.2)
+    window = open_window(qtbot, env, session)
+    dialog = open_dialog(qtbot, window, "ffi")
+    dialog.ui.pushButton_choiceManual.click()
+    qtbot.waitUntil(lambda: not dialog.busy(), timeout=5000)  # the branch list of Branch / tag
+    dialog.ui.radioButton_findCommit.click()
+    dialog.ui.lineEdit_commitHash.setText(FAKE_COMMIT_SHA[:8])
+    dialog.ui.pushButton_findCommit.click()
+    assert window._workers.has_running(WORKER_PREFIX + "commit")
+    return window, dialog
+
+
+def test_gui_thread_source_editing_the_hash_drops_the_running_search(qtbot, env):
+    window, dialog = start_slow_find(qtbot, env)
+    qtbot.keyClick(dialog.ui.lineEdit_commitHash, "f")  # now another hash
+    qtbot.waitUntil(lambda: not window._workers.has_running(WORKER_PREFIX), timeout=10000)
+    qtbot.wait(50)
+    assert dialog.ui.tableWidget_jobs.rowCount() == 0
+    assert dialog.ui.label_findResult.text() == ""
+    assert not ok_button(dialog).isEnabled()
+    dialog.reject()
+
+
+def test_gui_thread_source_switching_find_mode_drops_the_running_search(qtbot, env):
+    window, dialog = start_slow_find(qtbot, env)
+    dialog.ui.radioButton_findRef.click()
+    qtbot.waitUntil(lambda: not window._workers.has_running(WORKER_PREFIX), timeout=10000)
+    qtbot.wait(50)
+    assert dialog.ui.tableWidget_jobs.rowCount() == 0
+    assert not ok_button(dialog).isEnabled()  # no job row chosen on Branch / tag
+    dialog.reject()
+
+
+def test_gui_source_prepare_does_not_search_for_the_previous_page(qtbot, env):
+    session = RefSession()
+    window = open_window(qtbot, env, session)
+    dialog = open_dialog(qtbot, window, "ffi")
+    dialog.ui.pushButton_choiceManual.click()
+    dialog.ui.radioButton_findCommit.click()  # Manual by commit: no branch list
+    dialog.reject()
+    before = session.count("/repository/branches")
+    dialog = open_dialog(qtbot, window, "bm")  # opens on the Commit page, find mode Branch / tag
+    assert dialog.ui.stackedWidget_source.currentWidget() is dialog.ui.page_commit
+    assert dialog.ui.radioButton_findRef.isChecked()
+    assert not dialog.busy() and session.count("/repository/branches") == before
+    assert dialog.ui.label_sourceError.isHidden()
+    dialog.reject()

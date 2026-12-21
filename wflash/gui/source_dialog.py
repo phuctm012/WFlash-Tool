@@ -145,7 +145,12 @@ class SourceDialog(QDialog):
             self.ui.lineEdit_localFile.setText(part.local_path)
             commit = part.manual.get("commit") or ""
             self.ui.lineEdit_commitHash.setText(commit)
+            # Signals blocked: the find mode must not act on the previous role's page (_show_page below).
+            for radio in (self.ui.radioButton_findRef, self.ui.radioButton_findCommit):
+                radio.blockSignals(True)
             (self.ui.radioButton_findCommit if commit else self.ui.radioButton_findRef).setChecked(True)
+            for radio in (self.ui.radioButton_findRef, self.ui.radioButton_findCommit):
+                radio.blockSignals(False)
             if part.source == MANUAL and commit:  # keeping the current commit needs no new search
                 self._choice = (part.project, commit, part.manual.get("ref") or "")
             choice = {MANUAL: self.ui.pushButton_choiceManual, LOCAL: self.ui.pushButton_choiceLocal}.get(
@@ -187,11 +192,16 @@ class SourceDialog(QDialog):
             button.setMinimumWidth(width)
 
     # -- workers ----------------------------------------------------------------------------
+    def _drop(self, *kinds: str) -> None:
+        """Rule 4 for the newest request of each kind: mark it stale, then cancel it."""
+        for kind in kinds:
+            key = self._latest.pop(kind, None)
+            if key is not None:
+                self._starts.pop(key, None)
+                self._host._workers.cancel(key)
+
     def _start(self, kind: str, fn: Callable[[WorkerContext], object], on_succeeded) -> None:
-        previous = self._latest.get(kind)
-        if previous is not None:  # rule 4 for one request: mark it stale, then cancel it
-            self._starts.pop(previous, None)
-            self._host._workers.cancel(previous)
+        self._drop(kind)  # a newer request of the same kind supersedes the running one
         key = self._host._workers.start(
             f"{WORKER_PREFIX}{kind}", fn,
             on_succeeded=on_succeeded, on_failed=self._on_failed, on_finished=self._on_finished,
@@ -375,12 +385,14 @@ class SourceDialog(QDialog):
             self.load_refs()
 
     def _on_find_mode(self, *_args) -> None:
+        self._drop("commit", "jobs")  # a search of the other mode must not fill this one
         self._choice = None
         self._clear_jobs()
         self._set_error("")
         self._show_page()
 
     def _on_hash_edited(self, *_args) -> None:
+        self._drop("commit")  # its result is for the hash that was there before
         self._choice = None
         self._clear_jobs()
         self._set_error("")
