@@ -9,7 +9,7 @@
 ## 1. Mục tiêu
 
 1. Bảng **Program Files** trên tab Flash là danh sách cố định theo part: **FFI, CAL, BM, FBL, HPS**, rồi tới các file local người dùng thêm.
-2. Mỗi part tự chọn nguồn: **From checked-out commit**, **Manual** (chọn job trên GitLab) hoặc **Local** (file trên máy). CAL: **Next to workspace** hoặc **Local**.
+2. Mỗi part tự chọn nguồn: **From checked-out commit**, **Manual** (chọn job trên GitLab theo branch/tag hoặc theo commit hash) hoặc **Local** (file trên máy). CAL: **Next to workspace** hoặc **Local**.
 3. Dấu tick quyết định file nào được flash. **Bỏ Advanced Debug** và **bỏ tab GitLab**.
 4. Nút **Load to winIDEA**: ghi bảng vào winIDEA mà không flash.
 5. WFlash **ghi đè cả danh sách Download Files của Winbond** cho khớp với bảng: thêm, xoá, sắp xếp dòng.
@@ -65,7 +65,10 @@ Phần lập trình **không đổi**: `RealWinIDEAAdapter.download` (kiểm tra
 Nút gạt 3 lựa chọn, nội dung đổi theo lựa chọn:
 
 - **From checked-out commit**: Repository (Browse…), Branch (Checkout…), Commit, Pipeline (trạng thái; WFlash tự chờ, như `POLL_S` = 30 s, tối đa 60 phút), Job. Với **FFI**, có thêm ô **Build variant** (stingray_3p5mb_no_HTSM…), chuyển từ tab GitLab sang; App ELF và job BM theo variant này như hiện nay.
-- **Manual**: Project, Ref, bảng job thành công (Job · Commit · Finished). Job chọn được giữ qua các lần mở app.
+- **Manual**: Project, **Find by: Branch / tag | Commit**, bảng job thành công (Job · Commit · Finished). Job chọn được giữ qua các lần mở app.
+  - *Branch / tag*: chọn ref, bảng liệt kê job của các pipeline trên ref đó (như Choose Job hiện nay).
+  - *Commit* (user, 2026-12-21): gõ hash ngắn hoặc đầy đủ, bấm **Find**. WFlash đổi hash ngắn ra hash đầy đủ (`GET /projects/:id/repository/commits/:sha`), hiện commit (tiêu đề, branch), rồi liệt kê job thành công của pipeline của **đúng commit đó** (`firmware_fetch.find_build_jobs`, như From checked-out commit). Pipeline còn chạy thì chờ như From checked-out commit (⏳, `POLL_S`, tối đa 60 phút). Hash không có, không đủ để xác định một commit, hoặc commit không có pipeline: báo lỗi có hint, không đổi nguồn đang có.
+  - Với FFI, job lấy theo build variant như From checked-out commit; App ELF cùng commit.
 - **Local**: File (Browse…), nhắc không xoá/di chuyển file. Offset của dòng.
 - CAL chỉ có **Next to workspace** và **Local**.
 
