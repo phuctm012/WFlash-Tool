@@ -1,34 +1,36 @@
+"""MainWindow composed from the mixins, on the example parts profile (FFI local + CAL next to the workspace)."""
 import json
 import zipfile
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from tests.gui_stubs import (
+    FFI_FILE,
     GITLAB_URL,
-    OLD_APP,
-    SOURCE,
+    PROJECT,
     TOKEN,
     FakeGitLabSession,
     SessionClientFactory,
-    make_artifact_tree,
+    parts_settings,
+    parts_workspace,
     patch_keyring,
     write_profiles,
 )
 from wflash import APP_AUTHOR, DISPLAY_VERSION
 from wflash.core.errors import GitLabError, WinIDEAError
 from wflash.core.fake_adapter import FakeWinIDEAAdapter
-from wflash.core.firmware_source import FirmwareSource
-from wflash.core.flash_workflow import Step
+from wflash.core.flash_workflow import KEPT_HINT
 from wflash.core.settings import AppSettings
 from wflash.gui import main_window as main_window_module
 from wflash.gui.flash_mixin import FlashMixin
 from wflash.gui.log_panel import LogPanelMixin
 from wflash.gui.main_window import MainWindow
-from wflash.gui.mapping_table import NO_FIRMWARE_TITLE, MappingTableMixin
+from wflash.gui.menu_actions import MenuActionsMixin
+from wflash.gui.part_rows import BUILD, PartRowsMixin
+from wflash.gui.source_dialog import SourceDialogMixin
 from wflash.gui.style import apply_theme
 from wflash.gui.theme import THEMES, current_theme_name
 
@@ -40,37 +42,45 @@ def env(qtbot, tmp_path, monkeypatch):
     shown = []
     monkeypatch.setattr(QMessageBox, "critical", lambda parent, title, text: shown.append((title, text)))
     patch_keyring(monkeypatch, {GITLAB_URL: TOKEN})
-    profiles = write_profiles(tmp_path / "profiles")
-    settings = AppSettings(gitlab_url=GITLAB_URL, profiles_dir=str(profiles), cache_dir=str(tmp_path / "cache"))
-    adapter = FakeWinIDEAAdapter(download_seconds=0.2)
+    workspace = parts_workspace(tmp_path)
+    adapter = FakeWinIDEAAdapter(workspace=str(workspace), download_seconds=0.2)
     session = FakeGitLabSession()
     window = MainWindow(
-        settings,
+        parts_settings(tmp_path, workspace),
         adapter,
         client_factory=SessionClientFactory(session),
         settings_path=tmp_path / "settings.json",
     )
     qtbot.addWidget(window)
     qtbot.waitUntil(lambda: window.ui.comboBox_instance.count() == 1, timeout=3000)
-    yield SimpleNamespace(window=window, adapter=adapter, session=session, shown=shown, tmp=tmp_path)
+    qtbot.waitUntil(window.ui.pushButton_flash.isEnabled, timeout=3000)
+    yield SimpleNamespace(window=window, adapter=adapter, session=session, shown=shown, tmp=tmp_path,
+                          workspace=workspace)
     apply_theme(QApplication.instance(), False)
     QApplication.instance().setStyleSheet("")
 
 
-def test_gui_main_window_is_composed_from_three_mixins():
-    for mixin in (MappingTableMixin, FlashMixin, LogPanelMixin):
+def test_gui_main_window_is_composed_from_the_mixins():
+    for mixin in (PartRowsMixin, SourceDialogMixin, FlashMixin, LogPanelMixin, MenuActionsMixin):
         assert issubclass(MainWindow, mixin)
-    assert not hasattr(main_window_module, "GitlabBrowserMixin")
+    for gone in ("GitlabTabMixin", "MappingTableMixin", "GitlabDialog"):
+        assert not hasattr(main_window_module, gone)
+    for gone in ("open_gitlab_dialog", "take_part_firmwares", "drop_part_firmware", "part_enabled",
+                 "open_part_dialog", "take_manual", "choose_job", "mapping_rows"):
+        assert not hasattr(MainWindow, gone), gone
 
 
-def test_gui_profile_loaded_on_start(env):
+def test_gui_profile_loaded_on_start_shows_its_parts(env):
     w = env.window
     assert w.profile.name == "SAF85xx_Radar"
     assert json.loads((env.tmp / "settings.json").read_text())["last_profile"] == "saf.yaml"
-    assert w.ui.pushButton_loadFromGitlab.isEnabled()
-    assert not w.ui.pushButton_flash.isEnabled()
+    assert set(w.parts) == {"ffi"}  # CAL has no PartController
+    assert [r.label for r in w.program_rows()] == ["FFI", "CAL"]
+    assert w.ui.tableWidget_programFiles.rowCount() == 2
+    assert w.ui.pushButton_flash.isEnabled() and w.ui.pushButton_loadWinidea.isEnabled()
     assert w.ui.checkBox_reset.isChecked() and not w.ui.checkBox_run.isChecked()
-    assert w.ui.label_sourceTitle.text() == NO_FIRMWARE_TITLE
+    tabs = w.ui.tabWidget_main
+    assert [tabs.tabText(i) for i in range(tabs.count())] == ["Flash", "Setting"]
 
 
 def test_gui_title_and_status_bar_show_version_and_author(env):
@@ -80,76 +90,32 @@ def test_gui_title_and_status_bar_show_version_and_author(env):
     assert w.label_author.text() == f"Author: {APP_AUTHOR}"
 
 
-def test_gui_full_chain_gitlab_dialog_to_flash(env, qtbot):
+def test_gui_gitlab_url_and_current_build_live_in_the_window(env):
     w = env.window
-    qtbot.mouseClick(w.ui.pushButton_loadFromGitlab, Qt.MouseButton.LeftButton)
-    dialog = w._gitlab_dialog
-    assert dialog.isVisible() and dialog.isModal()
-    dialog.load_refs()
-    qtbot.waitUntil(lambda: not dialog.busy(), timeout=3000)
-    dialog.browse_jobs()
-    qtbot.waitUntil(lambda: dialog.ui.tableWidget_jobs.rowCount() == 1, timeout=3000)
-    qtbot.waitUntil(lambda: not dialog.busy(), timeout=3000)
-    qtbot.mouseClick(dialog.job_button(0), Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(w.mapping_complete, timeout=5000)
-    assert not dialog.isVisible()
-    assert w.ui.label_sourceTitle.text().endswith("job #7 build_app")
-    qtbot.waitUntil(w.ui.pushButton_flash.isEnabled, timeout=3000)
-    qtbot.mouseClick(w.ui.pushButton_flash, Qt.MouseButton.LeftButton)
-    assert not w.ui.groupBox_profile.isEnabled() and not w.ui.pushButton_loadFromGitlab.isEnabled()
-    w.open_gitlab_dialog()  # refused while flashing
-    assert not dialog.isVisible()
-    qtbot.waitUntil(lambda: w.current_step() == Step.DONE.value, timeout=5000)
-    qtbot.waitUntil(lambda: w.ui.pushButton_flash.text() == "Flash", timeout=3000)
-    assert env.adapter.programs["App"].endswith("App.s3") and env.adapter.programs["App"] != OLD_APP
-    assert env.adapter.target_state == "halted"
-    assert env.shown == []
-    assert "Flash completed successfully" in w.log_visible_text()
+    assert w.gitlab_url() == GITLAB_URL
+    assert w.gitlab_settings().gitlab_url == GITLAB_URL
+    assert w.current_build() is None  # the example profile has no builds
+    assert w.parts["ffi"].full_project() == PROJECT
 
 
-def test_gui_ambiguous_mapping_blocks_flash(env):
-    root = make_artifact_tree(env.tmp / "art")
-    (root / "out" / "y_cm7_0.elf").write_bytes(b"x")
-    env.window.on_firmware_ready(root, SOURCE)
-    assert not env.window.ui.pushButton_flash.isEnabled()
-
-
-def test_gui_failure_shows_hint_and_bundle_has_rollback_and_source(env, qtbot):
+def test_gui_failure_shows_hint_and_bundle_has_the_rows(env, qtbot):
     env.adapter.fail_on = {"download"}
     w = env.window
-    w.on_firmware_ready(make_artifact_tree(env.tmp / "art"), SOURCE)
     w.start_flash()
     qtbot.waitUntil(lambda: bool(env.shown), timeout=5000)
     title, text = env.shown[0]
     assert title == "WFlash error"
-    assert "Fake failure" in text and "Export debug bundle" not in text
+    assert "Fake failure" in text and KEPT_HINT.strip() in text and "Export debug bundle" not in text
     qtbot.waitUntil(w.ui.pushButton_flash.isEnabled, timeout=3000)
-    assert env.adapter.programs["App"] == OLD_APP
     bundle = w.export_bundle(env.tmp / "bundle")
     with zipfile.ZipFile(bundle) as zf:
         assert "Fake failure" in zf.read("errors.txt").decode()
-        assert "after_rollback" in zf.read("workspace_snapshots.json").decode()
-        assert json.loads(zf.read("source.json"))["title"] == SOURCE.title
+        assert "after_set" in zf.read("workspace_snapshots.json").decode()
+        source = json.loads(zf.read("source.json"))
+        assert [row["key"] for row in source["rows"]] == ["ffi", "cal"]
 
 
-def test_gui_rollback_failure_uses_its_own_title(env, qtbot):
-    class RestoreFails(FakeWinIDEAAdapter):
-        def set_program_path(self, name, path):
-            if path == OLD_APP:
-                raise WinIDEAError("restore App failed")
-            super().set_program_path(name, path)
-
-    w = env.window
-    w.adapter = RestoreFails(download_seconds=0.1, fail_on={"download"})
-    w.on_firmware_ready(make_artifact_tree(env.tmp / "art"), SOURCE)
-    w.start_flash()
-    qtbot.waitUntil(lambda: bool(env.shown), timeout=5000)
-    assert env.shown[0][0] == "WFlash — rollback failed"
-    assert "ROLLBACK FAILED" in env.shown[0][1]
-    assert w.ui.label_rollbackWarning.isVisibleTo(w)
-
-
-def test_gui_bad_profile_shows_error_and_disables_load(qtbot, tmp_path, monkeypatch):
+def test_gui_bad_profile_shows_error_and_disables_flash_and_load(qtbot, tmp_path, monkeypatch):
     shown = []
     monkeypatch.setattr(QMessageBox, "critical", lambda parent, title, text: shown.append(text))
     profiles = tmp_path / "profiles"
@@ -157,11 +123,13 @@ def test_gui_bad_profile_shows_error_and_disables_load(qtbot, tmp_path, monkeypa
     (profiles / "bad.yaml").write_text("name: [unclosed", encoding="utf-8")
     w = MainWindow(AppSettings(profiles_dir=str(profiles)), FakeWinIDEAAdapter(), settings_path=tmp_path / "s.json")
     qtbot.addWidget(w)
-    assert w.profile is None
+    qtbot.waitUntil(lambda: not w._workers.running_keys(), timeout=3000)
+    assert w.profile is None and w.parts == {}
     assert shown and "Invalid YAML" in shown[0]
-    assert not w.ui.pushButton_loadFromGitlab.isEnabled()
-    w.open_gitlab_dialog()
-    assert not w._gitlab_dialog.isVisible()
+    assert w.ui.tableWidget_programFiles.rowCount() == 0
+    assert not w.ui.pushButton_flash.isEnabled() and not w.ui.pushButton_loadWinidea.isEnabled()
+    w.open_source_dialog("ffi")
+    assert not w._source_dialog.isVisible()
 
 
 def test_gui_setting_tab_saves_at_once_and_never_writes_the_token(env, qtbot):
@@ -179,7 +147,6 @@ def test_gui_setting_tab_saves_at_once_and_never_writes_the_token(env, qtbot):
 
 def test_gui_dark_mode_from_the_view_menu_applies_immediately_and_is_saved(env):
     w = env.window
-    w.on_firmware_ready(make_artifact_tree(env.tmp / "art", {"x_cm7_0.elf": b"3"}), SOURCE)
     w.ui.action_darkMode.setChecked(True)
     assert current_theme_name() == "dark"
     assert THEMES["dark"]["primary"] in QApplication.instance().styleSheet()
@@ -188,6 +155,38 @@ def test_gui_dark_mode_from_the_view_menu_applies_immediately_and_is_saved(env):
     w.ui.action_darkMode.setChecked(False)
     assert current_theme_name() == "light"
     assert THEMES["light"]["primary"] in QApplication.instance().styleSheet()
+
+
+def test_gui_theme_change_redraws_the_rows(env, monkeypatch):
+    w = env.window
+    calls = []
+    original = w.rebuild_part_rows
+    monkeypatch.setattr(w, "rebuild_part_rows", lambda *a: calls.append(1) or original())
+    w.apply_dark_mode(True)
+    assert calls == [1]
+    w.apply_dark_mode(False)
+
+
+def test_gui_window_activation_marks_a_deleted_file_missing(env, monkeypatch):
+    w = env.window
+    (env.tmp / "local" / FFI_FILE).unlink()
+    monkeypatch.setattr(w, "isActiveWindow", lambda: True)  # offscreen windows are never active
+    w.changeEvent(QEvent(QEvent.Type.ActivationChange))
+    assert w.ui.tableWidget_programFiles.item(0, BUILD).text() == "\u2717 not found"
+    assert not w.ui.pushButton_flash.isEnabled()
+
+
+def test_gui_window_activation_does_nothing_during_a_flash(env, qtbot, monkeypatch):
+    w = env.window
+    env.adapter.download_seconds = 2
+    w.start_flash()
+    assert w.flash_active()
+    calls = []
+    monkeypatch.setattr(w.parts["ffi"], "on_window_activated", lambda: calls.append(1))
+    w.part_rows_window_activated()
+    assert calls == []
+    w.cancel_flash()
+    qtbot.waitUntil(lambda: not w.flash_active(), timeout=5000)
 
 
 def test_gui_folder_that_does_not_exist_is_refused_next_to_the_field(env):
@@ -207,6 +206,11 @@ def test_gui_show_error_redacts_unregistered_token(env):
     assert "***" in text and token not in text
 
 
+def test_gui_error_popup_shows_only_the_message_and_the_hint(env):
+    env.window.show_error(WinIDEAError("Short message.", hint="Do this."))
+    assert env.shown[-1] == ("WFlash error", "Short message.\n\nDo this.")
+
+
 def test_gui_profile_path_recorded_even_when_profile_is_broken(qtbot, tmp_path, monkeypatch):
     monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: None)
     profiles = tmp_path / "profiles"
@@ -219,133 +223,6 @@ def test_gui_profile_path_recorded_even_when_profile_is_broken(qtbot, tmp_path, 
     assert w.ctx.profile_path == bad
 
 
-MULTI_SOURCE_PROFILE = """
-name: TwoSources
-gitlab: {project: group/app}
-sources:
-  ffi: {label: "FFI (.s3)", job_filter: "build_ffi*"}
-  m7: {label: "M7 (.elf)"}
-programs:
-  - {winidea_entry: "App", source: ffi, pattern: "**/App.s3"}
-applications:
-  - {winidea_app: "CM7_0", source: m7, pattern: "**/x_cm7_0.elf"}
-"""
-
-
-def source_of(name, commit=""):
-    return FirmwareSource("ci", "group/app", f"CI artifact · {name}", "detail", "Cached · 1 file", commit=commit)
-
-
-def select_multi_source(env):
-    w = env.window
-    (Path(w.settings.profiles_dir) / "two.yaml").write_text(MULTI_SOURCE_PROFILE, encoding="utf-8")
-    w.reload_profiles()
-    w.ui.comboBox_profile.setCurrentIndex(w.ui.comboBox_profile.findText("TwoSources"))  # the profile name
-    assert w.profile.name == "TwoSources"
-    return w
-
-
-def load_source(env, w, source_id, tree, commit="abc12345", name=None):
-    """Click that source's Load button and deliver what the dialog would deliver."""
-    w.source_load_button(source_id).click()
-    dialog = w._gitlab_dialog
-    assert dialog.isVisible()
-    path = make_artifact_tree(env.tmp / f"art_{source_id}_{commit}", tree)
-    dialog.firmwareReady.emit(path, source_of(name or source_id, commit))
-    dialog.reject()
-    return path
-
-
-def test_gui_profile_without_sources_keeps_the_single_load_button(env):
-    w = env.window
-    assert w.ui.pushButton_loadFromGitlab.isVisibleTo(w)
-    assert w.source_load_buttons() == []
-
-
-def test_gui_sources_replace_the_single_button_with_one_per_source(env):
-    w = select_multi_source(env)
-    assert not w.ui.pushButton_loadFromGitlab.isVisibleTo(w)
-    assert [b.isVisibleTo(w) for b in w.source_load_buttons()] == [True, True]
-    assert "not loaded" in w.source_summary("ffi").text().lower()
-
-
-def test_gui_flash_needs_every_source_and_each_row_only_sees_its_own_artifact(env, qtbot):
-    w = select_multi_source(env)
-    ffi = load_source(env, w, "ffi", {"out/App.s3": b"F", "out/x_cm7_0.elf": b"wrong"})
-    rows = w.mapping_rows()
-    assert [(r.target, r.ok) for r in rows] == [("App", True), ("CM7_0", False)]
-    assert w.mapping_combo(1).count() == 1  # only the "select file" entry: not the ELF of the FFI artifact
-    assert not w.mapping_complete()
-    m7 = load_source(env, w, "m7", {"bin/x_cm7_0.elf": b"M", "bin/App.s3": b"wrong"})
-    assert w.mapping_rows()[0].selected == ffi / "out" / "App.s3"
-    assert w.mapping_rows()[1].selected == m7 / "bin" / "x_cm7_0.elf"
-    qtbot.waitUntil(w.ui.pushButton_flash.isEnabled, timeout=3000)
-    assert set(w.ctx.source) == {"ffi", "m7"}
-    assert "ffi" in w.source_summary("ffi").text()
-
-
-def test_gui_reloading_one_source_keeps_the_other_and_its_manual_choice(env):
-    w = select_multi_source(env)
-    load_source(env, w, "ffi", {"out/App.s3": b"F"})
-    m7 = load_source(env, w, "m7", {"a/x_cm7_0.elf": b"1", "b/x_cm7_0.elf": b"2"})
-    assert not w.mapping_rows()[1].ok  # two matches: the user chooses
-    combo = w.mapping_combo(1)
-    combo.setCurrentIndex(combo.findText("b/x_cm7_0.elf"))
-    assert w.mapping_rows()[1].selected == m7 / "b" / "x_cm7_0.elf"
-    ffi2 = load_source(env, w, "ffi", {"new/App.s3": b"G"}, commit="abc12346", name="second")
-    assert w.mapping_rows()[0].selected == ffi2 / "new" / "App.s3"
-    assert w.mapping_rows()[1].selected == m7 / "b" / "x_cm7_0.elf"
-
-
-def test_gui_dialog_uses_the_filter_and_names_the_source(env):
-    w = select_multi_source(env)
-    w.source_load_button("ffi").click()
-    dialog = w._gitlab_dialog
-    assert dialog.current_job_filter() == "build_ffi*"
-    assert "FFI (.s3)" in dialog.windowTitle()
-    dialog.reject()
-    w.source_load_button("m7").click()
-    assert dialog.current_job_filter() == "*"
-    assert "M7 (.elf)" in dialog.windowTitle()
-    dialog.reject()
-
-
-def test_gui_different_commits_warn_but_do_not_block(env, qtbot):
-    w = select_multi_source(env)
-    load_source(env, w, "ffi", {"out/App.s3": b"F"}, commit="aaaaaaaa1")
-    assert not w.ui.label_commitWarning.isVisibleTo(w)
-    load_source(env, w, "m7", {"bin/x_cm7_0.elf": b"M"}, commit="bbbbbbbb2")
-    assert w.ui.label_commitWarning.isVisibleTo(w)
-    assert "aaaaaaaa" in w.ui.label_commitWarning.text() and "bbbbbbbb" in w.ui.label_commitWarning.text()
-    qtbot.waitUntil(w.ui.pushButton_flash.isEnabled, timeout=3000)
-    load_source(env, w, "ffi", {"out/App.s3": b"G"}, commit="bbbbbbbb2")
-    assert not w.ui.label_commitWarning.isVisibleTo(w)
-
-
-def test_gui_missing_commit_does_not_warn(env):
-    w = select_multi_source(env)
-    load_source(env, w, "ffi", {"out/App.s3": b"F"}, commit="aaaaaaaa1")
-    load_source(env, w, "m7", {"bin/x_cm7_0.elf": b"M"}, commit="")
-    assert not w.ui.label_commitWarning.isVisibleTo(w)
-
-
-def test_gui_source_buttons_are_disabled_while_flashing(env, qtbot):
-    w = select_multi_source(env)
-    load_source(env, w, "ffi", {"out/App.s3": b"F"})
-    load_source(env, w, "m7", {"bin/x_cm7_0.elf": b"M"})
-    qtbot.waitUntil(w.ui.pushButton_flash.isEnabled, timeout=3000)
-    w.start_flash()
-    assert not any(b.isEnabled() for b in w.source_load_buttons())
-    qtbot.waitUntil(lambda: w.current_step() == Step.DONE.value, timeout=5000)
-    qtbot.waitUntil(lambda: not w.flash_active(), timeout=3000)
-    assert all(b.isEnabled() for b in w.source_load_buttons())
-
-
-def test_gui_error_popup_shows_only_the_message_and_the_hint(env):
-    env.window.show_error(WinIDEAError("Short message.", hint="Do this."))
-    assert env.shown[-1][1] == "Short message.\n\nDo this."
-
-
 def test_gui_profile_row_shows_only_when_there_is_a_choice(qtbot, tmp_path):
     """One bundled profile (SUZ05): nothing to choose, so the row is hidden (user decision, 2026-11-10)."""
     profiles = write_profiles(tmp_path / "profiles")
@@ -356,3 +233,43 @@ def test_gui_profile_row_shows_only_when_there_is_a_choice(qtbot, tmp_path):
     (profiles / "two.yaml").write_text((profiles / "saf.yaml").read_text(encoding="utf-8"), encoding="utf-8")
     w.reload_profiles()
     assert not any(widget.isHidden() for widget in row)
+
+
+def test_gui_test_gitlab_connection_uses_the_first_part_project(env, qtbot):
+    w = env.window
+    w.test_gitlab_connection()
+    qtbot.waitUntil(lambda: not w.tools_busy(), timeout=3000)
+    assert f"project {PROJECT} (id 42)" in w.log_visible_text()
+
+
+def test_gui_instance_refresh_reaches_the_rows(env, qtbot, tmp_path):
+    """The combo is filled with its signals blocked: the rows must still learn of the new workspace."""
+    w = env.window
+    other = parts_workspace(tmp_path / "other")
+    env.adapter.workspace_file = str(other)
+    w.refresh_instances()
+    qtbot.waitUntil(lambda: w.ui.comboBox_instance.currentData()["workspace"] == str(other), timeout=3000)
+    assert w._ticks_workspace == str(other)
+
+
+def test_gui_url_change_lets_a_failed_part_try_again(env, monkeypatch):
+    w = env.window
+    calls = []
+    monkeypatch.setattr(w.parts["ffi"], "retry", lambda: calls.append("retry"))
+    monkeypatch.setattr(w.parts["ffi"], "load_for_target", lambda *a: calls.append("load"))
+    w.ui.lineEdit_gitlabUrl.setText(GITLAB_URL + "/group")
+    w.ui.lineEdit_gitlabUrl.editingFinished.emit()
+    assert calls == ["retry", "load"]
+
+
+def test_gui_settings_of_a_new_install_start_without_parts_ready(qtbot, tmp_path):
+    """No source chosen yet: FFI is Not set and cannot be ticked; CAL is found next to the workspace."""
+    workspace = parts_workspace(tmp_path)
+    settings = parts_settings(tmp_path, workspace)
+    settings.part_modes.clear()
+    settings.part_local.clear()
+    w = MainWindow(settings, FakeWinIDEAAdapter(workspace=str(workspace)), settings_path=tmp_path / "s.json")
+    qtbot.addWidget(w)
+    qtbot.waitUntil(lambda: w.ui.comboBox_instance.count() == 1, timeout=3000)
+    assert w.program_rows()[0].label == "FFI" and not w.program_rows()[0].ticked
+    assert w.program_rows()[1].ticked  # CAL next to the workspace

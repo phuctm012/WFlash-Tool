@@ -13,11 +13,10 @@ pytestmark = pytest.mark.gui
 GUI = Path(__file__).resolve().parents[1] / "wflash" / "gui"
 UI_FILES = {
     "main_window.ui": "ui_main_window.py",
-    "gitlab_dialog.ui": "ui_gitlab_dialog.py",
     "checkout_dialog.ui": "ui_checkout_dialog.py",
     "source_dialog.ui": "ui_source_dialog.py",
 }
-TOP_LEVEL = {"MainWindow", "GitlabDialog", "CheckoutDialog", "SourceDialog"}
+TOP_LEVEL = {"MainWindow", "CheckoutDialog", "SourceDialog"}
 # <kind>_<what>, e.g. verticalLayout_gitlabBrowser, tableWidget_mapping.
 MEANINGFUL = re.compile(r"^[a-z][A-Za-z]*_[a-z][A-Za-z0-9]*$")
 
@@ -119,7 +118,6 @@ def test_gui_source_dialog_widgets_exist():
 def test_gui_generated_modules_import(qapp):
     from PySide6.QtWidgets import QDialog, QMainWindow
 
-    from wflash.gui.ui_gitlab_dialog import Ui_GitlabDialog
     from wflash.gui.ui_main_window import Ui_MainWindow
     from wflash.gui.ui_source_dialog import Ui_SourceDialog
 
@@ -154,11 +152,6 @@ def test_gui_generated_modules_import(qapp):
     ):
         for name in names:
             assert tab.isAncestorOf(getattr(ui, name)), name
-    gitlab = QDialog()
-    gitlab_ui = Ui_GitlabDialog()
-    gitlab_ui.setupUi(gitlab)
-    assert gitlab_ui.tableWidget_jobs.columnCount() == 6
-    assert gitlab_ui.tabWidget_source.count() == 1
     source = QDialog()
     source_ui = Ui_SourceDialog()
     source_ui.setupUi(source)
@@ -170,7 +163,6 @@ def test_gui_generated_modules_import(qapp):
     assert [source_ui.stackedWidget_source.widget(i).objectName() for i in range(4)] == ["page_commit", "page_manual", "page_local", "page_workspace"]
     source.deleteLater()
     window.deleteLater()
-    gitlab.deleteLater()
 
 
 def test_every_tab_scroll_area_is_transparent_in_both_themes():

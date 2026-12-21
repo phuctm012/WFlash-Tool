@@ -10,7 +10,7 @@ from wflash.core.file_matcher import build_mapping
 from wflash.core.flash_workflow import FlashRequest, FlashWorkflow, Step
 from wflash.core.profile import load_profile
 
-EXAMPLE = Path(__file__).resolve().parent / "fixtures" / "saf85xx_example.yaml"
+EXAMPLE = Path(__file__).resolve().parent / "fixtures" / "saf85xx_mapping.yaml"
 OLD_APP = r"C:\fake\old\App.s3"
 
 
@@ -632,3 +632,65 @@ def test_restore_refuses_another_workspace():
     assert not {"read_list", "write_list", "add_item", "remove_item"} & set(adapter.calls)
     assert download_paths(adapter) == [r"C:\new\FFI.s3", r"C:\new\BM.s3"]
     assert adapter.connected_to is None
+
+
+def test_restore_refuses_when_winidea_reports_no_workspace():
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02, workspace="")
+    snap = {"symbol_app": _APP, "downloads": [], "symbols": []}
+    with pytest.raises(WinIDEAError) as info:
+        restore_file_list(adapter, "fake-1", r"C:\fake\SAF85xx\SAF85xx.xjrf", snap)
+    assert "no workspace" in str(info.value)
+    assert not {"read_list", "write_list", "add_item", "remove_item"} & set(adapter.calls)
+    assert adapter.connected_to is None
+
+
+def test_restore_refuses_a_backup_without_a_workspace():
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02)
+    snap = {"symbol_app": _APP, "downloads": [], "symbols": []}
+    with pytest.raises(WinIDEAError) as info:
+        restore_file_list(adapter, "fake-1", "", snap)
+    assert "names no workspace" in str(info.value)
+    assert not {"read_list", "write_list", "add_item", "remove_item"} & set(adapter.calls)
+
+
+def test_restore_failing_half_way_says_winidea_may_hold_a_mix():
+    from wflash.core.flash_workflow import MIXED_HINT
+
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02)
+    adapter.connect("fake-1")
+    snap = _snapshot(adapter, _APP)
+    adapter.disconnect()
+    assert run_files(adapter, program=False)[2] is None
+    adapter.fail_on = {"write_list"}
+    adapter.calls.clear()
+    with pytest.raises(WinIDEAError) as info:
+        restore_file_list(adapter, "fake-1", adapter.workspace_file, snap)
+    assert info.value.hint.startswith(MIXED_HINT)
+    assert "mix of the old and the new" in info.value.hint
+    assert adapter.connected_to is None
+
+
+def test_restore_refused_before_writing_has_no_mix_hint():
+    from wflash.core.flash_workflow import MIXED_HINT
+
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02)
+    snap = {"symbol_app": _APP, "downloads": [], "symbols": []}
+    with pytest.raises(WinIDEAError) as info:
+        restore_file_list(adapter, "fake-1", r"C:\other\Other.xjrf", snap)
+    assert MIXED_HINT not in info.value.hint
+
+
+def test_restore_logs_the_traceback_of_an_unexpected_error(caplog):
+    import logging
+
+    class Broken(FakeWinIDEAAdapter):
+        def read_list(self, which):
+            raise RuntimeError("binding exploded")
+
+    adapter = Broken(download_seconds=0.02)
+    snap = {"symbol_app": _APP, "downloads": [], "symbols": []}
+    with caplog.at_level(logging.ERROR, logger="wflash"):
+        with pytest.raises(FlashError) as info:
+            restore_file_list(adapter, "fake-1", adapter.workspace_file, snap)
+    assert isinstance(info.value.__cause__, RuntimeError)
+    assert any(r.exc_info and "binding exploded" in str(r.exc_info[1]) for r in caplog.records)

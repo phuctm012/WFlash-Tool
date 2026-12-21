@@ -24,7 +24,6 @@ from wflash.core.debug_bundle import DebugContext
 from wflash.core.firmware_source import FirmwareSource
 from wflash.core.gitlab_client import GitLabClient
 from wflash.core.settings import AppSettings
-from wflash.gui import gitlab_dialog
 from wflash.gui.ui_main_window import Ui_MainWindow
 from wflash.gui.workers import WorkerRegistry
 
@@ -57,17 +56,16 @@ SOURCE = FirmwareSource(
 def patch_keyring(monkeypatch, store: dict | None = None) -> dict:
     """Keep the GUI away from the real system keyring; returns the fake store (keyed by URL).
 
-    The token is read by the Load from GitLab popup and the client factory, and written by
-    the Setting tab of the main window.
+    The token is read by the client factory and the Setting tab of the main window, and
+    written by the Setting tab.
     """
-    from wflash.gui import main_window, menu_actions  # noqa: F401  (imported for patching)
+    from wflash.gui import main_window
 
     store = {} if store is None else store
 
     def get(url):
         return store.get(url) or store.get(url.rstrip("/"))
 
-    monkeypatch.setattr(gitlab_dialog, "get_token", get)
     monkeypatch.setattr(main_window, "get_token", get)
     monkeypatch.setattr(main_window, "set_token", lambda url, token: store.__setitem__(url, token))
     return store
@@ -92,6 +90,12 @@ def make_artifact_tree(root: Path, files: dict[str, bytes] = ARTIFACT_FILES) -> 
     return root
 
 
+PROFILE_FILE = "saf.yaml"  # what write_profiles names the example profile
+FFI_FILE = "RAD_SUZ05_FFI.s3"
+CAL_FILE = "RAD_SUZ05_CAL_T008_X.sre"
+PARTS_TICKS = {"ffi": True, "sym:ffi": True, "cal": True}
+
+
 def write_profiles(folder: Path, download_s: int | None = None) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     text = EXAMPLE_PROFILE.read_text(encoding="utf-8")
@@ -99,6 +103,39 @@ def write_profiles(folder: Path, download_s: int | None = None) -> Path:
         text = text.replace("download_s: 600", f"download_s: {download_s}")
     (folder / "saf.yaml").write_text(text, encoding="utf-8")
     return folder
+
+
+def parts_workspace(tmp: Path) -> Path:
+    """A winIDEA workspace file with the CAL file next to it (the CAL part's default source)."""
+    workspace = tmp / "ws" / "SAF85xx.xjrf"
+    workspace.parent.mkdir(parents=True, exist_ok=True)
+    workspace.write_text("<xml/>", encoding="utf-8")
+    (workspace.parent / CAL_FILE).write_bytes(b"S0CAL")
+    return workspace
+
+
+def parts_settings(tmp: Path, workspace: Path, download_s: int | None = None) -> AppSettings:
+    """Settings of the example profile: FFI from a local file, CAL next to the workspace, both
+    ticked for that workspace (so no first-ticks read of winIDEA runs)."""
+    profiles = write_profiles(tmp / "profiles", download_s)
+    ffi = tmp / "local" / FFI_FILE
+    ffi.parent.mkdir(parents=True, exist_ok=True)
+    ffi.write_bytes(b"S0FFI")
+    settings = AppSettings(gitlab_url=GITLAB_URL, profiles_dir=str(profiles), cache_dir=str(tmp / "cache"))
+    settings.last_profile = PROFILE_FILE
+    settings.part_modes[f"{PROFILE_FILE}#ffi"] = "local"
+    settings.part_local[f"{PROFILE_FILE}#ffi"] = str(ffi)
+    settings.part_ticks[f"{PROFILE_FILE}#{workspace}"] = json.dumps(PARTS_TICKS)
+    return settings
+
+
+def winidea_file_list(adapter, symbol_app: str = "App_M7"):
+    """The FileList the fake winIDEA holds now (to compare with MainWindow.file_list())."""
+    from wflash.core.winidea_adapter import DOWNLOADS, symbols_of
+    from wflash.core.winidea_files import file_list_of
+
+    return file_list_of({"downloads": adapter.lists[DOWNLOADS], "symbols": adapter.lists[symbols_of(symbol_app)],
+                         "symbol_app": symbol_app})
 
 
 class _SlowRaw(io.BytesIO):
@@ -280,7 +317,7 @@ class SessionClientFactory:
 class HostWindow(QMainWindow):
     """Minimal stand-in for MainWindow's shared state, to test one mixin at a time.
 
-    Provides exactly the host contract the mixins and GitlabDialog document: ui, settings,
+    Provides exactly the host contract the mixins and the popups document: ui, settings,
     adapter, ctx, profile, log_file, _workers, _closing, _client_factory, show_error(),
     _save_settings(), plus no-op versions of the cross-mixin hooks a part under test may call.
     """
@@ -301,7 +338,6 @@ class HostWindow(QMainWindow):
         self._pool = QThreadPool(self)
         self._workers = WorkerRegistry(self._pool, self)
         self.errors_shown: list[BaseException] = []
-        self.firmware_loaded: list[tuple[Path, FirmwareSource]] = []
         self.flash_control_updates = 0
         self.settings_saved = 0
         self.flashing = False  # what flash_active() answers
@@ -317,10 +353,6 @@ class HostWindow(QMainWindow):
     # Cross-mixin hooks; the real mixin wins over these when it is in the MRO first.
     def _update_flash_controls(self) -> None:
         self.flash_control_updates += 1
-
-
-    def on_firmware_ready(self, path: Path, source: FirmwareSource) -> None:
-        self.firmware_loaded.append((path, source))
 
     def flash_active(self) -> bool:
         return self.flashing
@@ -345,9 +377,6 @@ class HostWindow(QMainWindow):
 
     def open_checkout_for(self, part, path: Path) -> None:
         self.checkouts.append((part, path))
-
-    def gitlab_busy(self) -> bool:
-        return False
 
     # FlashMixin provides the same in MainWindow: the instance combo's currentData().
     def selected_instance(self) -> dict | None:

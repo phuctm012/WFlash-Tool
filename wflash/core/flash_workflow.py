@@ -37,6 +37,13 @@ KEPT_HINT = (
 )
 
 
+# A restore that fails once it has started writing (Tools > Restore winIDEA files…).
+MIXED_HINT = (
+    "winIDEA may now hold a mix of the old and the new file list: check Hardware > Winbond and the "
+    "Symbol Files in winIDEA, then restore again, or flash by hand with Debug > Download. "
+)
+
+
 class Step(str, Enum):
     CONNECT = "Connecting to winIDEA"
     BACKUP = "Saving the winIDEA file list"
@@ -332,12 +339,20 @@ def restore_file_list(
     Refuses before writing anything when winIDEA has another workspace open than the backup's.
     """
     step = on_step or (lambda s: None)
+    writing = False
     log.info("== %s ==", Step.CONNECT.value)
     step(Step.CONNECT)
     try:
         adapter.connect(instance_id)
         try:
             actual = adapter.get_info().get("workspace", "")
+            if not workspace.strip():
+                log.error("The backup names no workspace")
+                raise WinIDEAError("This backup names no workspace.", hint="Choose another backup.")
+            if not actual.strip():
+                log.error("Backup of %s, winIDEA reports no open workspace", workspace)
+                raise WinIDEAError("winIDEA reports no workspace open.",
+                                   hint=f"Open {PureWindowsPath(workspace).name} in winIDEA, then try again.")
             if not _same_workspace(actual, workspace):
                 log.error("Backup of %s, winIDEA has %s open", workspace, actual)
                 raise WinIDEAError(
@@ -346,14 +361,18 @@ def restore_file_list(
                 )
             log.info("== %s ==", Step.WRITE.value)
             step(Step.WRITE)
+            writing = True  # from here on winIDEA may hold part of the backup
             restore_snapshot(adapter, snap)
         finally:
             try:
                 adapter.disconnect()
             except Exception:
                 log.warning("Disconnect from winIDEA failed", exc_info=True)
-    except WFlashError:
+    except WFlashError as exc:
+        if writing and not exc.hint.startswith(MIXED_HINT):
+            exc.hint = MIXED_HINT + exc.hint
         raise
     except Exception as exc:
-        raise FlashError(f"{type(exc).__name__}: {exc}") from exc
+        log.exception("Restore of the winIDEA file lists failed")
+        raise FlashError(f"{type(exc).__name__}: {exc}", hint=MIXED_HINT if writing else "") from exc
     step(Step.DONE)

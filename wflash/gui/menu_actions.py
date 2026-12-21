@@ -8,26 +8,32 @@ Notifications (spec 4.9): a tray message and a flashing taskbar entry, only when
 window is not the active one. The tray icon is built on the GUI thread in `_init_menu`
 and shown only for the message.
 
+Tools > Restore winIDEA files… writes a backup of winIDEA's file lists (taken before WFlash
+wrote them) back into winIDEA, in the worker "tools-restore". It never programs.
+
 Host contract: `self.ui`, `self.settings`, `self.adapter`, `self.profile`, `self._workers`,
 `self._closing`, `self.flash_active()`, `self.selected_instance()`, `self.gitlab_settings()`,
 `self.parts`, `self.export_bundle`, `self.apply_dark_mode()`, `self.refresh_instances()`,
-`self.log_file`, `self._client_factory`, `self._save_settings()`.
+`self.log_file`, `self._client_factory`, `self._save_settings()`, `self.show_error()`,
+`self.rebuild_part_rows()`.
 """
 from __future__ import annotations
 
 import sys
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QAction, QDesktopServices
-from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QSystemTrayIcon
 
 from wflash import APP_AUTHOR, DISPLAY_VERSION
+from wflash.core.backups import BackupStore
 from wflash.core.bench_switch import BenchSwitch, ecu_label
 from wflash.core.debug_bundle import collect_env_info
 from wflash.core.errors import BenchSwitchError, GitLabError
 from wflash.core.flash_history import history_path
+from wflash.core.flash_workflow import restore_file_list
 from wflash.core.gitlab_url import project_path, split_gitlab_url
 from wflash.core.logging_setup import default_log_dir, get_logger
 from wflash.core.winidea_adapter import just_powered_on_text
@@ -38,6 +44,8 @@ log = get_logger("ui.menu")
 
 USER_GUIDE = RESOURCES_DIR / "help" / "user_guide.html"
 TOOLS_PREFIX = "tools-"
+RESTORE_TITLE = "Restore winIDEA files"
+RESTORE_QUESTION = "Write this list into winIDEA? Nothing is programmed."
 
 
 class MenuActionsMixin:
@@ -49,12 +57,12 @@ class MenuActionsMixin:
         ui.action_openDownloadFolder.triggered.connect(self.open_download_folder)
         ui.action_exit.triggered.connect(self.close)  # the normal closeEvent: asks while flashing
         ui.action_darkMode.toggled.connect(self._on_dark_mode_toggled)
-        for action, tab in ((ui.action_tabFlash, ui.tab_flash), (ui.action_tabGitlab, ui.tab_gitlab),
-                            (ui.action_tabSetting, ui.tab_setting)):
+        for action, tab in ((ui.action_tabFlash, ui.tab_flash), (ui.action_tabSetting, ui.tab_setting)):
             action.triggered.connect(partial(self._show_tab, tab))
         ui.action_testGitlab.triggered.connect(self.test_gitlab_connection)
         ui.action_checkCores.triggered.connect(self.check_winidea_cores)
         ui.action_refreshInstances.triggered.connect(self.refresh_instances)
+        ui.action_restoreFiles.triggered.connect(self.restore_winidea_files)
         ui.action_powerCycle.triggered.connect(self.power_cycle_ecu)
         ui.action_jtagConnect.triggered.connect(self.connect_jtag)
         ui.action_jtagDisconnect.triggered.connect(self.disconnect_jtag)
@@ -115,8 +123,9 @@ class MenuActionsMixin:
         settings = self.gitlab_settings()
         project = ""
         if self.profile is not None:
-            project = project_path(split_gitlab_url(settings.gitlab_url)[1], self.parts["app"].w_project.text().strip()
-                                   or self.profile.gitlab.project)
+            part = next(iter(self.parts.values()), None)  # FFI first: the profile's order
+            project = part.full_project() if part is not None else project_path(
+                split_gitlab_url(settings.gitlab_url)[1], self.profile.gitlab.project)
         log.info("Testing the GitLab connection to %s…", split_gitlab_url(settings.gitlab_url)[0] or "(no URL)")
         self._workers.start(
             f"{TOOLS_PREFIX}gitlab", partial(_test_gitlab, self._client_factory, settings, project),
@@ -150,6 +159,54 @@ class MenuActionsMixin:
             log.warning("winIDEA cores: %s. Power-cycle the ECU (Tools > Power-cycle ECU) before flashing.", summary)
         else:
             log.info("winIDEA cores: %s", summary)
+
+    def restore_winidea_files(self, *_args) -> None:
+        """Choose a backup, confirm, write it into winIDEA. Never while a flash, a Load or a tool runs."""
+        if self._closing:
+            return
+        if self.flash_active() or self.tools_busy() or self._workers.is_running(self._instances_key):
+            log.warning("Restore winIDEA files: wait until the flash or the tool in progress has finished.")
+            return
+        instance = self.selected_instance()
+        if instance is None:
+            log.warning("Restore winIDEA files: no winIDEA instance selected (Setting tab)")
+            return
+        store = BackupStore(self.settings.resolved_cache_dir() / "winidea_backups")
+        backups = store.list()
+        if not backups:
+            log.info("No backup of the winIDEA file lists yet: WFlash makes one before it first writes them.")
+            return
+        items = [f"{b.saved_at} \u00b7 {PureWindowsPath(b.workspace).name} \u00b7 {b.downloads} download rows"
+                 for b in backups]
+        items = [f"{text} (#{n + 1})" if items.count(text) > 1 else text for n, text in enumerate(items)]
+        item, ok = QInputDialog.getItem(self, RESTORE_TITLE, "Backup (newest first):", items, 0, False)
+        if not ok or item not in items:
+            return
+        backup = backups[items.index(item)]
+        if QMessageBox.question(self, RESTORE_TITLE, RESTORE_QUESTION) != QMessageBox.StandardButton.Yes:
+            return
+        # The two dialogs pumped events: something may have started meanwhile.
+        if self._closing or self.flash_active() or self.tools_busy():
+            return
+        log.info("Restoring the winIDEA file lists from the backup of %s (%s)…", backup.saved_at, backup.workspace)
+        self._workers.start(
+            f"{TOOLS_PREFIX}restore", partial(_restore, self.adapter, instance["instance_id"], store, backup.path),
+            on_succeeded=self._on_restored, on_failed=self._on_restore_failed, on_finished=self._on_tool_finished,
+        )
+        self._update_flash_controls()
+
+    def _on_restored(self, _key: str, name: str) -> None:
+        if self._closing:
+            return
+        log.info("Restored the winIDEA file lists of %s; nothing was programmed", name)
+        self.statusBar().showMessage("winIDEA file lists restored", 10000)
+        self.rebuild_part_rows()  # the Step line's "not loaded into winIDEA yet" follows
+
+    def _on_restore_failed(self, key: str, exc: BaseException) -> None:
+        if self._closing:
+            return
+        self._on_tool_failed(key, exc)
+        self.show_error(exc)
 
     # Switch Debugger (bench power and JTAG). The worker owns the TCP calls; each takes about 4 s.
     def power_cycle_ecu(self, *_args) -> None:
@@ -271,6 +328,14 @@ def _power_cycle(switch: BenchSwitch, ctx: WorkerContext) -> str:
 def _switch_jtag(connected: bool, switch: BenchSwitch, _ctx: WorkerContext) -> str:
     switch.jtag(connected)
     return f"JTAG port {switch.config.jtag_port} connected." if connected else "JTAG disconnected."
+
+
+def _restore(adapter, instance_id: str, store: BackupStore, path: Path, _ctx: WorkerContext) -> str:
+    """Write the backup back, then record it as what winIDEA holds (the next Flash backs up nothing new)."""
+    workspace, snap = store.load(path)
+    restore_file_list(adapter, instance_id, workspace, snap)
+    store.record_written(workspace, snap)
+    return PureWindowsPath(workspace).name
 
 
 def _check_cores(adapter, instance_id: str, _ctx: WorkerContext):
