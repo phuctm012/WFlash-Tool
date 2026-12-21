@@ -6,6 +6,7 @@ through an ArtifactCache, and the result says where it came from (FirmwareSource
 """
 from __future__ import annotations
 
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePath
@@ -15,7 +16,7 @@ from wflash.core.artifact_cache import ArtifactCache, NamedArtifactCache
 from wflash.core.cancel import CancelToken
 from wflash.core.errors import GitLabError, PipelineNotReady
 from wflash.core.firmware_source import FirmwareSource, files_note, short_timestamp
-from wflash.core.gitlab_client import DownloadProgress, GitLabClient
+from wflash.core.gitlab_client import Commit, DownloadProgress, GitLabClient
 from wflash.core.logging_setup import get_logger
 
 log = get_logger("gitlab.fetch")
@@ -167,6 +168,18 @@ def find_build_jobs(
     """The FFI and ELF jobs of the newest pipeline of `sha` where both succeeded. Never another commit."""
     ffi, elf = find_commit_jobs(client, project_id, sha, [ffi_job, elf_job], cancel)
     return ffi, elf
+
+
+_HASH = re.compile(r"[0-9a-fA-F]{7,40}")
+
+
+def resolve_commit(client: GitLabClient, project_id: int, text: str) -> tuple[Commit, list[str]]:
+    """A full or short hash typed by the user -> the full commit and the branches that contain it."""
+    sha = text.strip()
+    if not _HASH.fullmatch(sha):
+        raise GitLabError(f"{sha or text} is not a commit hash.", hint="Type at least 7 characters of the hash.")
+    commit = client.get_commit(project_id, sha)  # its 404 already says "No commit ... in ..."
+    return commit, client.commit_branches(project_id, commit.id)
 
 
 def _job_row(pipeline, job) -> JobRow:

@@ -56,6 +56,13 @@ class Pipeline:
 
 
 @dataclass(frozen=True)
+class Commit:
+    id: str
+    short_id: str
+    title: str
+
+
+@dataclass(frozen=True)
 class Job:
     id: int
     name: str
@@ -91,7 +98,14 @@ class GitLabClient:
         self.timeout = timeout
         register_secret(token)
 
-    def _get(self, path: str, params: dict | None = None, stream: bool = False) -> requests.Response:
+    def _get(
+        self,
+        path: str,
+        params: dict | None = None,
+        stream: bool = False,
+        not_found: GitLabError | None = None,
+    ) -> requests.Response:
+        """`not_found` replaces the generic message for a 404 of this one call (other statuses unchanged)."""
         url = self.base + path
         log.debug("GET %s params=%s", url, params)
         try:
@@ -104,6 +118,8 @@ class GitLabClient:
             ) from exc
         except requests.exceptions.RequestException as exc:
             raise GitLabError(f"Cannot reach GitLab: {exc}") from exc
+        if resp.status_code == 404 and not_found is not None:
+            raise not_found
         if resp.status_code >= 400:
             raise GitLabError(
                 f"GitLab returned HTTP {resp.status_code} for {path}: {resp.text[:200]}",
@@ -161,6 +177,25 @@ class GitLabClient:
                 Pipeline(p["id"], p.get("ref", ""), p.get("status", ""), p.get("sha", ""), p.get("created_at") or "")
                 for p in resp.json()
             ]
+
+    def get_commit(self, project_id: int, sha: str) -> Commit:
+        """One commit by full or short hash; a 404 means no such (or no unique) commit."""
+        path = f"/projects/{project_id}/repository/commits/{quote(sha, safe='')}"
+        not_found = GitLabError(
+            f"No commit {sha} in project {project_id}.",
+            hint="Check the hash and the project; a short hash must match exactly one commit.",
+        )
+        resp = self._get(path, not_found=not_found)
+        with _parsing(path):
+            c = resp.json()
+            return Commit(c["id"], c.get("short_id") or c["id"][:8], c.get("title") or "")
+
+    def commit_branches(self, project_id: int, sha: str) -> list[str]:
+        """Names of the branches that contain this commit."""
+        path = f"/projects/{project_id}/repository/commits/{quote(sha, safe='')}/refs"
+        data = self._get_all(path, {"type": "branch"})
+        with _parsing(path):
+            return [r["name"] for r in data]
 
     def list_jobs(self, project_id: int, pipeline_id: int, name_glob: str = "*", archived_only: bool = True) -> list[Job]:
         path = f"/projects/{project_id}/pipelines/{pipeline_id}/jobs"

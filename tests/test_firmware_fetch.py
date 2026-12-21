@@ -262,3 +262,48 @@ def test_commit_without_a_pipeline_is_not_waited_for():
     with _pytest.raises(_NotReady) as err:
         _find(_StubClient([], {}), 5, "abcdef1234", ["build"])
     assert not err.value.waiting and str(err.value) == "No pipeline for abcdef12 yet."
+
+
+def test_resolve_commit_full_and_short_hash():
+    from wflash.core.firmware_fetch import resolve_commit
+    from wflash.core.gitlab_client import Commit
+
+    full = "0123456789abcdef0123456789abcdef01234567"
+
+    class C:
+        calls = []
+
+        def get_commit(self, pid, sha):
+            self.calls.append(sha)
+            return Commit(full, full[:8], "Fix it")
+
+        def commit_branches(self, pid, sha):
+            return ["main", "dev"]
+
+    c = C()
+    for text in (full, "  0123456 "):
+        commit, branches = resolve_commit(c, 5, text)
+        assert commit.id == full and branches == ["main", "dev"]
+    assert c.calls == [full, "0123456"]
+
+
+@pytest.mark.parametrize("text", ["", "abc12", "xyz1234", "0123456789abcdef0123456789abcdef012345678"])
+def test_resolve_commit_rejects_non_hash(text):
+    from wflash.core.firmware_fetch import resolve_commit
+
+    with pytest.raises(GitLabError) as ei:
+        resolve_commit(object(), 5, text)
+    assert "is not a commit hash" in str(ei.value) and "at least 7" in ei.value.hint
+
+
+def test_resolve_commit_unknown_hash_through_fake_session():
+    from tests.gui_stubs import FAKE_COMMIT_SHA, PROJECT_ID, FakeGitLabSession
+    from wflash.core.firmware_fetch import resolve_commit
+    from wflash.core.gitlab_client import GitLabClient
+
+    client = GitLabClient("https://gitlab.example.com", "glpat-" + "x" * 20, session=FakeGitLabSession())
+    commit, branches = resolve_commit(client, PROJECT_ID, FAKE_COMMIT_SHA[:7])
+    assert commit.id == FAKE_COMMIT_SHA and branches == ["main", "development"]
+    with pytest.raises(GitLabError) as ei:
+        resolve_commit(client, PROJECT_ID, "deadbee")
+    assert "No commit deadbee" in str(ei.value)

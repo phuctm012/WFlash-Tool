@@ -131,6 +131,10 @@ def zip_of(files: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
+FAKE_COMMIT_SHA = "0123456789abcdef0123456789abcdef01234567"  # the one commit the fake session knows
+FAKE_COMMIT_TITLE = "Fix the watchdog"
+
+
 class FakeGitLabSession:
     """Answers the GitLab REST v4 calls GitLabClient makes. Thread-safe."""
 
@@ -186,6 +190,16 @@ class FakeGitLabSession:
                                              "finished_at": "2026-11-09T10:05:00Z", "artifacts": [{"file_type": "archive"}]}])
             if path == f"/projects/{pid}/jobs/{job_id}/artifacts":
                 return self._stream(url, zip_of(files))
+        full = FAKE_COMMIT_SHA
+        if path == f"/projects/{PROJECT_ID}/repository/commits/{full}/refs" or (
+            path.startswith(f"/projects/{PROJECT_ID}/repository/commits/") and path.endswith("/refs")
+            and full.startswith(path.split("/")[-2])
+        ):
+            return self._response(200, [{"type": "branch", "name": "main"}, {"type": "branch", "name": "development"}])
+        prefix = f"/projects/{PROJECT_ID}/repository/commits/"
+        if path.startswith(prefix) and "/" not in path[len(prefix):] and len(path) - len(prefix) >= 7 \
+                and full.startswith(path[len(prefix):]):
+            return self._response(200, {"id": full, "short_id": full[:8], "title": FAKE_COMMIT_TITLE})
         if path == f"/projects/{PROJECT_ID}/repository/branches":
             return self._response(200, [{"name": "main"}])
         if path == f"/projects/{PROJECT_ID}/repository/tags":
