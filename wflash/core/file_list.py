@@ -73,11 +73,13 @@ def block_reason(programs: list[Row], symbols: list[Row]) -> str:
     ticked = [r for r in programs if r.ticked]
     if not ticked:
         return "Tick at least one program file."
-    for row in ticked:
+    for row in ticked + [r for r in symbols if r.ticked]:
         if row.state is not State.READY:
             return f"{row.label}: {row.problem or 'not ready'}"
+        if row.path is None:
+            return f"{row.label}: no file chosen."
     for row in ticked:
-        if row.path is not None and row.path.suffix.lower() == ".bin" and row.offset is None:
+        if row.path.suffix.lower() == ".bin" and row.offset is None:
             return f"{row.label}: a .bin file needs an offset."
     return ""
 
@@ -86,9 +88,8 @@ def build_file_list(programs: list[Row], symbols: list[Row]) -> FileList:
     reason = block_reason(programs, symbols)
     if reason:
         raise MappingError(reason)
+    # offset None (an empty cell) is written as 0
     return FileList(
-        downloads=tuple(
-            DownloadRow(str(r.path), r.ticked, r.offset or 0) for r in programs if r.path is not None
-        ),
+        downloads=tuple(DownloadRow(str(r.path), r.ticked, r.offset or 0) for r in programs if r.path is not None),
         symbols=tuple(SymbolFile(str(r.path), r.ticked) for r in symbols if r.path is not None),
     )
