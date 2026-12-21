@@ -201,7 +201,7 @@ QLabel#label_flashBlocked {
     font-weight: 600;
     padding: 6px 8px;
 }
-QLabel#label_error, QLabel#label_checkoutError,
+QLabel#label_error, QLabel#label_checkoutError, QLabel#label_sourceError,
 QLabel#label_downloadStatus[state="error"] {
     color: #d32f2f;
 }
