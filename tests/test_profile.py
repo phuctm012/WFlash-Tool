@@ -194,3 +194,70 @@ def test_suz05_default_build_is_stingray_3p5mb_no_htsm():
     """The first build is selected when none was saved (user decision, 2026-11-10)."""
     profile = load_profile(Path(__file__).resolve().parents[1] / "profiles" / "suz05.yaml")
     assert profile.builds[0].name == "stingray_3p5mb_no_HTSM"
+
+
+# ---- parts (spec 2026-12-21) ----
+
+PARTS_HEAD = """
+name: p
+gitlab: {project: g/a}
+builds:
+  - {name: one, ffi_job: f, elf_job: e, bm_job: m}
+parts:
+"""
+CAL = "  - {role: cal, program: '*.sre'}\n"
+FFI = "  - {role: ffi, project: g/ffi, job_from: ffi_job, program: '**/a.s3'}\n"
+
+
+def test_suz05_parts_in_table_order_with_hps():
+    profile = load_profile(ROOT / "profiles" / "suz05.yaml")
+    assert [p.role for p in profile.parts] == ["ffi", "cal", "bm", "fbl", "hps"]
+    hps = profile.part("hps")
+    assert hps.offset == 0x682000 and hps.job == "build_release"
+    for build in profile.builds:
+        assert hps.artifacts(build)[0] == ("program", "build_release")
+    assert profile.symbol_app == "App_M7"
+    assert profile.part("nope") is None
+
+
+def test_suz05_ffi_and_bm_artifacts():
+    profile = load_profile(ROOT / "profiles" / "suz05.yaml")
+    ffi = profile.part("ffi")
+    build = profile.build("stingray_uds27_bypass")
+    assert ffi.artifacts(build) == [
+        ("program", "create_ffi_stingray_uds27_bypass"),
+        ("symbol", "build_STINGRAY_3P5MB_UDS27_BYPASS"),
+    ]
+    assert profile.part("bm").artifacts(build) == [("program", "build")]
+    assert ffi.display_label == "FFI" and ffi.symbol_label == "App"
+    assert profile.part("fbl").symbol_label == "FBL"
+
+
+def test_part_job_from_needs_a_build():
+    profile = load_profile(ROOT / "profiles" / "suz05.yaml")
+    with pytest.raises(ProfileError, match="needs a build variant") as info:
+        profile.part("ffi").program_job(None)
+    assert info.value.hint == "Choose the build variant in the FFI Choose… popup."
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        (CAL + CAL, "Duplicate part role"),
+        (FFI + FFI + CAL, "Duplicate part role"),
+        (FFI, "exactly one cal"),
+        ("  - {role: cal, project: g/x, program: '*.sre'}\n", "cal"),
+        (CAL + "  - {role: ffi, project: g/f, job: j, job_from: ffi_job, program: x}\n", "exactly one of"),
+        (CAL + "  - {role: ffi, project: g/f, program: x}\n", "exactly one of"),
+        (CAL + "  - {role: ffi, job: j, program: x}\n", "project"),
+    ],
+)
+def test_parts_validation(tmp_path, body, message):
+    with pytest.raises(ProfileError, match=message):
+        load_profile(write(tmp_path, PARTS_HEAD + body))
+
+
+def test_part_job_from_without_builds_rejected(tmp_path):
+    text = "name: p\ngitlab: {project: g/a}\nparts:\n" + CAL + FFI
+    with pytest.raises(ProfileError, match="builds"):
+        load_profile(write(tmp_path, text))

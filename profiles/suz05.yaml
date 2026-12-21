@@ -24,3 +24,15 @@ applications:
 debug_sources:
   bm:  {project: SUZ05_BM_Boot_Manager-Impl}
   fbl: {project: SUZ05_FBL_Flash_Boot_Loader-Impl, job: build}
+symbol_app: App_M7
+parts:  # thứ tự bảng (spec 2026-12-21): FFI, CAL, BM, FBL, HPS
+  - {role: ffi, project: SUZ05_APP_Application_Software-Impl, job_from: ffi_job, program: "**/RAD_SUZ05_FFI.s3", offset: 0x0,
+     symbol: {label: App, job_from: elf_job, pattern: "**/Radar_SUZ05_Gen7.elf"}}
+  - {role: cal, program: "*_CAL_T008_*.sre", offset: 0x0}
+  - {role: bm,  project: SUZ05_BM_Boot_Manager-Impl, job_from: bm_job, program: "out/bin/FBL_M7_LIP_RfeClock_Image.bin", offset: 0x0,
+     symbol: {pattern: "out/bin/Radar_SUZ05_Gen7_BM.elf"}}
+  - {role: fbl, project: SUZ05_FBL_Flash_Boot_Loader-Impl, job: build, program: "out/bin/Radar_SUZ05_Gen7_FBL.bin", offset: 0xF1000,
+     symbol: {pattern: "out/bin/Radar_SUZ05_Gen7_FBL.elf"}}
+  - {role: hps, project: SUZ05_HPS_Production_Security-Impl, job: build_release,
+     program: "out/bin/Radar_Platform_Gen7_Hps_SUZ05.cara", offset: 0x682000,
+     symbol: {pattern: "out/bin/Radar_Platform_Gen7_Hps.elf"}}

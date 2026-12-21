@@ -11,6 +11,8 @@ from wflash.core.errors import ProfileError
 
 
 Role = Literal["ffi", "cal", "bm", "fbl", "elf"]
+PartRole = Literal["ffi", "cal", "bm", "fbl", "hps"]
+JobFrom = Literal["ffi_job", "elf_job", "bm_job"]
 
 
 class _Strict(BaseModel):
@@ -61,6 +63,64 @@ class ApplicationSpec(_Strict):
     role: Role | None = None
 
 
+class SymbolSpec(_Strict):
+    """The symbol (.elf) file of a part; with no job it comes from the part's program artifact."""
+
+    pattern: str = Field(min_length=1)
+    job: str | None = None
+    job_from: JobFrom | None = None
+    label: str | None = None
+
+
+class PartSpec(_Strict):
+    """One firmware part (one row of the table): its program file and optional symbol file."""
+
+    role: PartRole
+    label: str | None = None
+    project: str | None = None
+    job: str | None = None
+    job_from: JobFrom | None = None
+    program: str = Field(min_length=1)
+    offset: int = Field(0, ge=0)
+    symbol: SymbolSpec | None = None
+
+    @property
+    def display_label(self) -> str:
+        return self.label or self.role.upper()
+
+    @property
+    def symbol_label(self) -> str:
+        return (self.symbol.label if self.symbol else None) or self.display_label
+
+    def _resolve(self, job: str | None, job_from: str | None, build: "BuildSpec | None") -> str | None:
+        if job:
+            return job
+        if job_from is None:
+            return None
+        if build is None:
+            raise ProfileError(
+                f"{self.display_label} needs a build variant",
+                hint="Choose the build variant in the FFI Choose… popup.",
+            )
+        return getattr(build, job_from)
+
+    def program_job(self, build: "BuildSpec | None") -> str:
+        return self._resolve(self.job, self.job_from, build) or ""
+
+    def symbol_job(self, build: "BuildSpec | None") -> str | None:
+        if self.symbol is None:
+            return None
+        return self._resolve(self.symbol.job, self.symbol.job_from, build) or self.program_job(build)
+
+    def artifacts(self, build: "BuildSpec | None") -> list[tuple[str, str]]:
+        program_job = self.program_job(build)
+        result = [("program", program_job)]
+        symbol_job = self.symbol_job(build)
+        if symbol_job is not None and symbol_job != program_job:
+            result.append(("symbol", symbol_job))
+        return result
+
+
 class PostFlash(_Strict):
     reset: bool = True
     run: bool = False
@@ -76,8 +136,10 @@ class Profile(_Strict):
     sources: dict[str, SourceSpec] = Field(default_factory=dict)
     builds: list[BuildSpec] = Field(default_factory=list)
     debug_sources: dict[str, DebugSourceSpec] = Field(default_factory=dict)
-    programs: list[ProgramSpec] = Field(min_length=1)
+    programs: list[ProgramSpec] = Field(default_factory=list)
     applications: list[ApplicationSpec] = Field(default_factory=list)
+    symbol_app: str = "App_M7"
+    parts: list[PartSpec] = Field(default_factory=list)
     post_flash: PostFlash = Field(default_factory=PostFlash)
     timeouts: Timeouts = Field(default_factory=Timeouts)
 
@@ -112,12 +174,50 @@ class Profile(_Strict):
         for program in self.programs:
             if program.winidea_entry is None and program.role != "cal":
                 raise ValueError("Only a cal row may omit winidea_entry")
-        if self.builds:
+        if self.builds and self.programs:
             roles = {p.role for p in self.programs} | {a.role for a in self.applications}
             missing = {"ffi", "cal", "elf"} - roles
             if missing:
                 raise ValueError(f"A profile with builds needs the roles: {', '.join(sorted(missing))}")
         return self
+
+    @model_validator(mode="after")
+    def _has_targets(self) -> "Profile":
+        if not self.programs and not self.parts:
+            raise ValueError("A profile needs programs (or parts)")
+        return self
+
+    @model_validator(mode="after")
+    def _consistent_parts(self) -> "Profile":
+        if not self.parts:
+            return self
+        roles = [p.role for p in self.parts]
+        dupes = sorted({r for r in roles if roles.count(r) > 1})
+        if dupes:
+            raise ValueError(f"Duplicate part role: {', '.join(dupes)}")
+        if roles.count("cal") != 1:
+            raise ValueError("Parts need exactly one cal")
+        for part in self.parts:
+            if part.role == "cal":
+                if part.project or part.job or part.job_from or part.symbol:
+                    raise ValueError("The cal part has no project, job, job_from or symbol")
+                continue
+            if not part.project:
+                raise ValueError(f"Part {part.role} needs a project")
+            if (part.job is None) == (part.job_from is None):
+                raise ValueError(f"Part {part.role} needs exactly one of job or job_from")
+            if part.symbol and part.symbol.job and part.symbol.job_from:
+                raise ValueError(f"Part {part.role} symbol takes only one of job or job_from")
+            uses_from = part.job_from or (part.symbol.job_from if part.symbol else None)
+            if uses_from and not self.builds:
+                raise ValueError(f"Part {part.role} uses job_from, so the profile needs builds")
+        return self
+
+    def part(self, role: str) -> PartSpec | None:
+        for part in self.parts:
+            if part.role == role:
+                return part
+        return None
 
     def build(self, name: str) -> BuildSpec:
         for build in self.builds:
