@@ -2121,3 +2121,16 @@ Người dùng muốn thiết kế lại phần này. Ba hướng được đưa
 
 - Trên macOS: bộ test đầy đủ, test threading, stress test, app mở được; ảnh chụp offscreen của dải và nhóm Setting khớp mockup (sau khi sửa cỡ chấm, nút JTAG và độ rộng ô).
 - `test_gui_checkout_of_a_part_switches_its_branch` hỏng một lần khi chạy cả bộ (cả khi chưa có thay đổi này), rồi qua 3/3 lần chạy riêng: chờ 5 s cho lệnh git trên OneDrive, chập chờn khi máy bận. Chưa sửa.
+
+## Phase 4.11: bỏ variant strx, BM dùng một job `build`
+
+Dự án đã bỏ biến thể strx, và Boot Manager chỉ còn một job `build` dùng chung cho cả ba biến thể stingray (user, 2026-12-21). Đây cũng là bước chuẩn bị cho thiết kế mới "mỗi part một dòng" (`docs/superpowers/specs/2026-12-21-wflash-part-rows-design.md`): variant giờ chỉ ảnh hưởng tới App (FFI và ELF).
+
+### Thay đổi
+
+- **`profiles/suz05.yaml`**: xoá `strx_3p5mb_no_HTSM`; `bm_job: build` cho `stingray_3p5mb_no_HTSM`, `stingray_3p5mb`, `stingray_uds27_bypass`.
+- **Test**: `tests/test_profile.py` (3 variant, một job BM), `tests/test_gui_gitlab_tab.py` và `tests/gui_stubs.py` (job BM `build`).
+
+### Đã kiểm tra
+
+- Trên macOS: 588 test, 45 test threading, stress test PASS. Chưa chạy trên Windows: cần một job `build` thành công trong project BM để tải BM theo commit.

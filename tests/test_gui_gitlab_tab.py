@@ -118,7 +118,7 @@ def test_gui_gitlab_tab_shows_three_parts_for_a_profile_with_builds(env):
     assert ui.lineEdit_appProject.text() == PROJECT
     assert ui.lineEdit_bmProject.text() == "SUZ05_BM_Boot_Manager-Impl"
     assert w.parts["bm"].full_project() == "group/SUZ05_BM_Boot_Manager-Impl"
-    assert ui.label_bmBuild.text() == "build_STINGRAY_3P5MB" and ui.label_fblBuild.text() == "build"
+    assert ui.label_bmBuild.text() == "build" and ui.label_fblBuild.text() == "build"
     assert ui.radioButton_bmManual.isChecked() and not ui.radioButton_bmCommit.isEnabled()  # no repository
     assert ui.radioButton_appCommit.isChecked()
     assert ui.frame_firmwareSummary.isVisibleTo(w) and not ui.frame_gitlabSource.isVisibleTo(w)
@@ -200,7 +200,7 @@ def test_gui_boot_manager_with_a_repository_follows_its_commit_and_the_app_build
     assert w.ui.radioButton_bmCommit.isEnabled()
     w.ui.radioButton_bmCommit.setChecked(True)
     wait_loaded(qtbot, bm, ("bm",))
-    assert bm.status_text().startswith("BM: build_STINGRAY_3P5MB · development · ")
+    assert bm.status_text().startswith("BM: build · development · ")
     assert "Boot Manager" in w.ui.label_summaryBm.text()
     roles = [r.role for r in w.mapping_rows()]
     assert roles.count("bm") == 2
