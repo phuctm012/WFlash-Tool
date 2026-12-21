@@ -37,7 +37,7 @@ Phần lập trình **không đổi**: `RealWinIDEAAdapter.download` (kiểm tra
 | Chủ đề | Quyết định |
 |---|---|
 | Thứ tự Program Files | FFI, CAL, BM, FBL, HPS, rồi file local |
-| Đổi thứ tự | ▲▼ chỉ cho các dòng local; thứ tự các part cố định |
+| Đổi thứ tự | Không có (user, 2026-12-21): thứ tự các part cố định, dòng local theo thứ tự được thêm |
 | Nút trên mỗi dòng | **Choose…** (mở popup nguồn) |
 | Nguồn | From checked-out commit / Manual / Local; CAL: Next to workspace / Local |
 | Dòng winIDEA không có trong bảng | **Xoá** khi Load hoặc Flash (ghi đè cả list) |
@@ -54,9 +54,10 @@ Phần lập trình **không đổi**: `RealWinIDEAAdapter.download` (kiểm tra
 
 - Thanh tab: **Flash | Setting**.
 - Đầu trang: **Flash**, **Load to winIDEA**, thanh tiến trình, dòng Step. Dòng Step ghi thêm "not loaded into winIDEA yet" khi bảng khác những gì WFlash ghi lần cuối.
-- **Program Files**: cột tick · Part · Source · File · Build · Offset · Choose…. Nút **+ Add local file…**, **Remove** (chỉ dòng local), **▲▼** (chỉ dòng local, trong phạm vi các dòng local).
+- **Program Files**: cột tick · Part · Source · File · Build · Offset · Choose…. Nút **+ Add local file…**, **Remove** (chỉ dòng local). Không có nút đổi thứ tự.
   - Part chưa có nguồn: "Not set", tick tắt và khoá.
-  - Offset sửa được trên mọi dòng, mặc định lấy từ profile. Dòng `.bin` đang tick mà offset trống thì chặn Load/Flash.
+  - Offset sửa được trên mọi dòng, mặc định lấy từ profile. Ô offset **màu cam** khi khác mặc định của profile (`.s3`/`.sre`/`.elf` đã mang địa chỉ, winIDEA cộng offset vào); nhấp đúp hoặc chuột phải → *Reset to default* đưa về mặc định (user, 2026-12-21). Dòng `.bin` đang tick mà offset trống thì chặn Load/Flash.
+  - File local không còn (bị xoá hoặc di chuyển) hiện **✗ not found** ở cột Build, kiểm tra lúc mở app, khi quay lại cửa sổ và trước Load/Flash; dòng đang tick như vậy chặn Load/Flash (user, 2026-12-21).
 - **Symbol Files (App_M7)**: cột tick · Part · Follows · File · Build. App, BM, FBL, HPS theo dòng program của part; part dùng Local thì symbol của nó là "—" (người dùng thêm ELF local nếu cần). Nút **+ Add local file…**, **Remove**.
 - Bảng nạp sẵn: các part theo nguồn đã lưu. Ở lần mở đầu tiên với một workspace, tick lấy theo winIDEA (dòng nào khớp tên file của part đang tick thì tick).
 
@@ -146,7 +147,7 @@ Setting lưu theo `"<profile>#<part>"` như hiện nay: nguồn, repo, job Manua
 
 - `tests/fake_isystem.py`: `addDynamicOption(url, index=-1)`, `removeDynamicOption(url, index)` (raise với index âm, đúng lỗi "Not a container" với url có `[i]`), đủ 6 / 69 trường, dòng mới tick sẵn.
 - Core: lập bảng đích; ghi theo vị trí với n < m, n = m, n > m; xoá từ cao xuống thấp; chép tuỳ chọn symbol; đọc lại phát hiện sai; bản sao lưu và Restore; không rollback khi `download` lỗi.
-- GUI: bảng part, popup ba lựa chọn, tick khoá khi chưa có nguồn, ▲▼ chỉ cho dòng local, Load to winIDEA, Flash bị chặn khi kiểm tra 4.1 sai.
+- GUI: bảng part, popup ba lựa chọn, tick khoá khi chưa có nguồn, offset màu cam và reset, file local không còn hiện ✗, Load to winIDEA, Flash bị chặn khi kiểm tra 4.1 sai.
 - Bộ test đầy đủ, `-k thread`, stress test (thay các bước tab GitLab bằng popup).
 - Windows (vòng mới):
   1. Trên **bản copy workspace**: Load to winIDEA, rồi xem *Hardware → Winbond* và Symbol Files; mở lại workspace sau khi lưu xem dòng còn không; Restore.
