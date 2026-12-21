@@ -15,8 +15,9 @@ UI_FILES = {
     "main_window.ui": "ui_main_window.py",
     "gitlab_dialog.ui": "ui_gitlab_dialog.py",
     "checkout_dialog.ui": "ui_checkout_dialog.py",
+    "source_dialog.ui": "ui_source_dialog.py",
 }
-TOP_LEVEL = {"MainWindow", "GitlabDialog", "CheckoutDialog"}
+TOP_LEVEL = {"MainWindow", "GitlabDialog", "CheckoutDialog", "SourceDialog"}
 # <kind>_<what>, e.g. verticalLayout_gitlabBrowser, tableWidget_mapping.
 MEANINGFUL = re.compile(r"^[a-z][A-Za-z]*_[a-z][A-Za-z0-9]*$")
 
@@ -90,15 +91,29 @@ def test_gui_old_widgets_are_gone():
         assert not (GUI / old).exists(), old
 
 
-def test_gui_every_part_widget_exists_for_app_boot_manager_and_flash_bootloader():
-    # part_controller.py binds these by name with getattr, which the self.ui scan cannot see.
+def test_gui_part_rows_widgets_exist_and_the_gitlab_tab_is_gone():
     names = set(ui_names(GUI / "main_window.ui"))
-    for part in ("app", "bm", "fbl"):
-        for pattern in ("groupBox_{}", "lineEdit_{}Project", "lineEdit_{}Repo", "pushButton_{}Browse", "label_{}Branch",
-                        "pushButton_{}Checkout", "label_{}Commit", "pushButton_{}Reload", "radioButton_{}Commit",
-                        "radioButton_{}Manual", "pushButton_{}ChooseJob", "label_{}Status"):
-            assert pattern.format(part) in names, pattern.format(part)
-    assert {"comboBox_appBuild", "label_bmBuild", "label_fblBuild"} <= names
+    assert {"pushButton_loadWinidea", "horizontalLayout_programFilesHeader", "pushButton_addLocalProgram",
+            "pushButton_removeProgram", "horizontalLayout_symbolFilesHeader", "pushButton_addLocalSymbol",
+            "pushButton_removeSymbol", "tableWidget_programFiles", "tableWidget_symbolFiles",
+            "action_restoreFiles"} <= names
+    gone = {"tab_gitlab", "groupBox_app", "groupBox_bm", "groupBox_fbl", "checkBox_advancedDebug", "widget_debugParts",
+            "frame_flashPanel", "frame_firmwareSummary", "frame_gitlabSource", "pushButton_loadFromGitlab",
+            "frame_sourceCard", "verticalLayout_sourceSlots", "label_rollbackWarning", "label_commitWarning",
+            "label_mappingHint", "action_tabGitlab", "label_summaryApp"}
+    assert names & gone == set()
+
+
+def test_gui_source_dialog_widgets_exist():
+    names = set(ui_names(GUI / "source_dialog.ui"))
+    assert {"horizontalLayout_sourceChoice", "pushButton_choiceCommit", "pushButton_choiceManual", "pushButton_choiceLocal",
+            "widget_build", "label_buildCaption", "comboBox_build", "stackedWidget_source", "page_commit", "lineEdit_repo",
+            "pushButton_browseRepo", "label_branch", "pushButton_checkout", "label_commit", "label_pipeline", "label_job",
+            "page_manual", "lineEdit_project", "radioButton_findRef", "radioButton_findCommit", "stackedWidget_find",
+            "page_findRef", "comboBox_ref", "pushButton_refreshRefs", "page_findCommit", "lineEdit_commitHash",
+            "pushButton_findCommit", "label_findResult", "tableWidget_jobs", "page_local", "lineEdit_localFile",
+            "pushButton_browseLocal", "page_workspace", "label_workspaceFile", "label_sourceError",
+            "buttonBox_source"} <= names
 
 
 def test_gui_generated_modules_import(qapp):
@@ -106,26 +121,34 @@ def test_gui_generated_modules_import(qapp):
 
     from wflash.gui.ui_gitlab_dialog import Ui_GitlabDialog
     from wflash.gui.ui_main_window import Ui_MainWindow
+    from wflash.gui.ui_source_dialog import Ui_SourceDialog
 
     window = QMainWindow()
     ui = Ui_MainWindow()
     ui.setupUi(window)
-    assert ui.tableWidget_programFiles.columnCount() == ui.tableWidget_symbolFiles.columnCount() == 4
-    assert ui.tableWidget_programFiles.horizontalHeaderItem(0).text() == "#"
+    def headers(table):
+        return [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())]
+
+    assert headers(ui.tableWidget_programFiles) == ["", "Part", "Source", "File", "Build", "Offset", ""]
+    assert headers(ui.tableWidget_symbolFiles) == ["", "Part", "Follows", "File", "Build"]
     assert ui.label_flashBlocked.isHidden()
     assert ui.tabWidget_output.count() == 1 and ui.tabWidget_output.tabText(0) == "Information"
-    assert [ui.tabWidget_main.tabText(i) for i in range(ui.tabWidget_main.count())] == ["Flash", "GitLab", "Setting"]
+    assert [ui.tabWidget_main.tabText(i) for i in range(ui.tabWidget_main.count())] == ["Flash", "Setting"]
     assert ui.tabWidget_main.currentIndex() == 0
     assert [m.title() for m in (ui.menu_file, ui.menu_view, ui.menu_tools, ui.menu_help)] == ["&File", "&View", "&Tools", "&Help"]
     assert ui.action_userGuide.shortcut().toString() == "F1" and ui.action_darkMode.isCheckable()
-    assert ui.label_rollbackWarning.isHidden()
+    assert ui.action_tabSetting.shortcut().toString() == "Ctrl+2"
+    assert ui.action_restoreFiles.text() == "Restore winIDEA files…"
     assert ui.label_step.text() == "Step: Idle"
     assert ui.pushButton_flash.minimumSize().width() == 90 and ui.pushButton_flash.maximumSize().height() == 70
+    assert ui.pushButton_loadWinidea.text() == "Load to winIDEA"
     assert not ui.progressBar_flash.isTextVisible()
-    assert ui.frame_flashPanel.maximumWidth() == 360
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QAbstractItemView
+    assert ui.tableWidget_programFiles.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu
+    assert ui.tableWidget_symbolFiles.editTriggers() == QAbstractItemView.EditTrigger.NoEditTriggers
     for tab, names in (
-        (ui.tab_flash, ("frame_firmwareSummary", "frame_gitlabSource", "tableWidget_programFiles", "tableWidget_symbolFiles")),
-        (ui.tab_gitlab, ("groupBox_app", "checkBox_advancedDebug", "groupBox_bm", "groupBox_fbl")),
+        (ui.tab_flash, ("tableWidget_programFiles", "tableWidget_symbolFiles", "pushButton_addLocalProgram")),
         (ui.tab_setting, ("comboBox_profile", "lineEdit_downloadDir", "lineEdit_gitlabUrl",
                           "lineEdit_token", "comboBox_instance", "checkBox_reset", "checkBox_verifyFlash")),
     ):
@@ -136,6 +159,16 @@ def test_gui_generated_modules_import(qapp):
     gitlab_ui.setupUi(gitlab)
     assert gitlab_ui.tableWidget_jobs.columnCount() == 6
     assert gitlab_ui.tabWidget_source.count() == 1
+    source = QDialog()
+    source_ui = Ui_SourceDialog()
+    source_ui.setupUi(source)
+    assert source.minimumWidth() == 640
+    assert [b.isCheckable() and b.autoExclusive() for b in (source_ui.pushButton_choiceCommit, source_ui.pushButton_choiceManual, source_ui.pushButton_choiceLocal)] == [True] * 3
+    assert source_ui.horizontalLayout_sourceChoice.stretch(0) == 1
+    assert source_ui.label_sourceError.isHidden()
+    assert [source_ui.tableWidget_jobs.horizontalHeaderItem(i).text() for i in range(3)] == ["Job", "Commit", "Finished"]
+    assert [source_ui.stackedWidget_source.widget(i).objectName() for i in range(4)] == ["page_commit", "page_manual", "page_local", "page_workspace"]
+    source.deleteLater()
     window.deleteLater()
     gitlab.deleteLater()
 

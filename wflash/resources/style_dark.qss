@@ -65,15 +65,6 @@ QPushButton#pushButton_flash[state="flashing"]:hover {
     background-color: #d65c55;
 }
 
-QPushButton#pushButton_loadFromGitlab {
-    border: 1px solid #2bb3a3;
-    color: #6fd3c6;
-    font-weight: 600;
-}
-QPushButton#pushButton_loadFromGitlab:disabled {
-    border-color: #2e383b;
-    color: #6b7a7c;
-}
 
 QTabWidget::pane {
     border: 1px solid #3a464a;
@@ -185,15 +176,6 @@ QGroupBox::title {
     color: #6fd3c6;
     font-weight: 600;
 }
-QFrame#frame_firmwareSummary {
-    background-color: #22383a;
-    border: none;
-    border-radius: 8px;
-}
-QLabel#label_summaryHeader {
-    color: #6fd3c6;
-    font-weight: 600;
-}
 QGroupBox#groupBox_connection {
     background-color: #262e31;
 }
@@ -203,18 +185,7 @@ QCheckBox {
 }
 
 /* Main window: Flash and Setting tabs, source card, hints, rollback banner. */
-QFrame#frame_sourceCard {
-    background-color: #22383a;
-    border: 1px solid #3a464a;
-    border-left: 3px solid #2bb3a3;
-    border-radius: 6px;
-}
-QLabel#label_sourceTitle {
-    font-weight: 600;
-    color: #6fd3c6;
-}
-QLabel#label_sourceDetail, QLabel#label_sourceCache,
-QLabel#label_mappingHint, QLabel#label_connectionHint, QLabel#label_ciProjectSource,
+QLabel#label_connectionHint, QLabel#label_ciProjectSource,
 QLabel#label_repoFlashHint, QLabel#label_repoAutoHint, QLabel#label_verifyHint,
 QLabel#label_flashStats {
     color: #9aaaa8;
@@ -222,7 +193,7 @@ QLabel#label_flashStats {
 QLabel#label_step {
     font-weight: 600;
 }
-QLabel#label_rollbackWarning, QLabel#label_commitWarning, QLabel#label_flashBlocked {
+QLabel#label_flashBlocked {
     background-color: #3a2324;
     border: 1px solid #7a3a37;
     border-radius: 6px;
@@ -250,13 +221,11 @@ QFrame#frame_application, QFrame#frame_advancedDebug {
     border: none;
     border-radius: 8px;
 }
-QLabel#label_applicationHeader, QCheckBox#checkBox_advancedDebug, QLabel#label_programFiles, QLabel#label_symbolFiles {
+QLabel#label_applicationHeader, QLabel#label_programFiles, QLabel#label_symbolFiles {
     color: #6fd3c6;
     font-weight: 600;
 }
-QScrollArea#scrollArea_setting, QWidget#scrollAreaWidgetContents_setting,
-QScrollArea#scrollArea_flashPanel, QWidget#scrollAreaWidgetContents_flashPanel,
-QScrollArea#scrollArea_gitlab, QWidget#scrollAreaWidgetContents_gitlab {
+QScrollArea#scrollArea_setting, QWidget#scrollAreaWidgetContents_setting {
     background: transparent;
 }
 
