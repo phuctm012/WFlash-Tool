@@ -74,6 +74,30 @@ def test_download_failure_keeps_the_written_list():
     assert Step.DONE not in steps
 
 
+def test_download_timeout_keeps_the_written_list():
+    adapter = FakeWinIDEAAdapter(download_seconds=0.5)
+    _ctx, steps, error = run_files(adapter, timeout_s=0)
+    assert isinstance(error, FlashError) and "timed out" in str(error)
+    assert error.hint.startswith(KEPT_HINT) and error.hint.count(KEPT_HINT) == 1
+    assert download_paths(adapter) == [r"C:\new\FFI.s3", r"C:\new\BM.s3"]
+    assert Step.DONE not in steps
+
+
+def test_connection_lost_after_writing_keeps_the_written_list():
+    adapter = FakeWinIDEAAdapter(download_seconds=0.02)
+
+    def drop_at_download(step):
+        if step is Step.DOWNLOAD:
+            adapter.fail_on.add("connection_lost")
+
+    _ctx, steps, error = run_files(adapter, on_step=drop_at_download)
+    assert isinstance(error, WinIDEAError) and "Connection to winIDEA lost" in str(error)
+    assert error.hint.startswith(KEPT_HINT) and error.hint.count(KEPT_HINT) == 1
+    assert download_paths(adapter) == [r"C:\new\FFI.s3", r"C:\new\BM.s3"]
+    assert "download" not in adapter.calls  # the connection was gone before anything was programmed
+    assert Step.DONE not in steps
+
+
 def test_unexpected_error_after_writing_is_wrapped_with_the_kept_hint():
     class Broken(FakeWinIDEAAdapter):
         def download(self, progress, cancel, timeout_s, **_kwargs):
