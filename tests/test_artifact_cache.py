@@ -201,6 +201,20 @@ def test_named_cache_prunes_the_oldest_but_keeps_what_is_asked(tmp_path):
     assert not cache.has(first) and cache.has(second)
 
 
+def test_named_cache_prune_ignores_a_store_still_in_progress(tmp_path, monkeypatch):
+    # Two parts load at once: another thread's `<entry>.tmp` holds a marker until it is renamed.
+    cache = NamedArtifactCache(tmp_path, max_entries=0)
+    busy = tmp_path / "BM" / "main" / "ac763ece_build.tmp"
+    busy.mkdir(parents=True)
+    (busy / ".complete").write_text("x")
+    cache.prune()
+    assert (busy / ".complete").is_file()
+    assert cache.entries() == []
+    # An entry whose marker vanished between listing and sorting (renamed or pruned meanwhile).
+    monkeypatch.setattr(NamedArtifactCache, "entries", lambda self: [tmp_path / "FFI" / "gone"])
+    cache.prune()
+
+
 def test_named_cache_clear_removes_entries_and_the_old_layout_only(tmp_path):
     cache = NamedArtifactCache(tmp_path)
     cache.store_zip(build_cache_path("main", "11111111", "b", "FFI"), named_zip(tmp_path))

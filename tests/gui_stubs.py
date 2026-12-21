@@ -6,6 +6,7 @@ streaming download run unchanged — only the network is fake.
 """
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import threading
@@ -121,6 +122,9 @@ DEV_FFI_JOB, DEV_ELF_JOB = 31, 32
 BM_PROJECT_ID, FBL_PROJECT_ID = 43, 44
 BM_JOB, FBL_JOB = 41, 42
 BM_BIN, FBL_BIN = "FBL_M7_LIP_RfeClock_Image.bin", "Radar_SUZ05_Gen7_FBL.bin"
+# HPS part (spec 2026-12-21): its own project, job build_release for every build variant.
+HPS_PROJECT_ID, HPS_JOB = 45, 46
+HPS_BIN, HPS_ELF = "Radar_Platform_Gen7_Hps_SUZ05.cara", "Radar_Platform_Gen7_Hps.elf"
 
 
 def zip_of(files: dict[str, bytes]) -> bytes:
@@ -176,10 +180,13 @@ class FakeGitLabSession:
             return self._response(200, {"id": BM_PROJECT_ID})
         if path.startswith("/projects/") and path.endswith("/SUZ05_FBL_Flash_Boot_Loader-Impl"):
             return self._response(200, {"id": FBL_PROJECT_ID})
+        if path.startswith("/projects/") and path.endswith("/SUZ05_HPS_Production_Security-Impl"):
+            return self._response(200, {"id": HPS_PROJECT_ID})
         for pid, job_id, name, files in (
             (BM_PROJECT_ID, BM_JOB, "build",
              {f"out/bin/{BM_BIN}": b"B", "out/bin/Radar_SUZ05_Gen7_BM.elf": b"E"}),
             (FBL_PROJECT_ID, FBL_JOB, "build", {f"out/bin/{FBL_BIN}": b"F", "out/bin/Radar_SUZ05_Gen7_FBL.elf": b"E"}),
+            (HPS_PROJECT_ID, HPS_JOB, "build_release", {f"out/bin/{HPS_BIN}": b"H", f"out/bin/{HPS_ELF}": b"E"}),
         ):
             if path == f"/projects/{pid}/pipelines" and "sha" in (params or {}):
                 return self._response(200, [{"id": pid * 10, "ref": "development", "status": "success",
@@ -297,6 +304,9 @@ class HostWindow(QMainWindow):
         self.firmware_loaded: list[tuple[Path, FirmwareSource]] = []
         self.flash_control_updates = 0
         self.settings_saved = 0
+        self.flashing = False  # what flash_active() answers
+        self.notified: list[str] = []
+        self.checkouts: list[tuple[object, Path]] = []
 
     def show_error(self, exc: BaseException) -> None:
         self.errors_shown.append(exc)
@@ -313,7 +323,28 @@ class HostWindow(QMainWindow):
         self.firmware_loaded.append((path, source))
 
     def flash_active(self) -> bool:
-        return False
+        return self.flashing
+
+    # Host of PartController (MainWindow provides the same from Task 13 on).
+    def current_build(self):
+        profile = self.profile
+        if profile is None or not profile.builds:
+            return None
+        name = self.settings.last_build.get(self.settings.last_profile, "")
+        return profile.build(name) if name else profile.builds[0]
+
+    def gitlab_url(self) -> str:
+        profile_url = self.profile.gitlab.url if self.profile is not None else None
+        return self.settings.gitlab_url_for(self.settings.last_profile, profile_url)
+
+    def gitlab_settings(self) -> AppSettings:
+        return dataclasses.replace(self.settings, gitlab_url=self.gitlab_url())
+
+    def notify(self, text: str) -> None:
+        self.notified.append(text)
+
+    def open_checkout_for(self, part, path: Path) -> None:
+        self.checkouts.append((part, path))
 
     def gitlab_busy(self) -> bool:
         return False
