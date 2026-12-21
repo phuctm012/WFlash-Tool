@@ -62,14 +62,14 @@ Phần lập trình **không đổi**: `RealWinIDEAAdapter.download` (kiểm tra
 
 ### 3.2 Popup Choose… (artboard 20)
 
-Nút gạt 3 lựa chọn, nội dung đổi theo lựa chọn:
+Nút gạt 3 lựa chọn, nội dung đổi theo lựa chọn. Popup không có dòng ghi chú giải thích (user, 2026-12-21); cách hoạt động nằm trong user guide.
 
-- **From checked-out commit**: Repository (Browse…), Branch (Checkout…), Commit, Pipeline (trạng thái; WFlash tự chờ, như `POLL_S` = 30 s, tối đa 60 phút), Job. Với **FFI**, có thêm ô **Build variant** (stingray_3p5mb_no_HTSM…), chuyển từ tab GitLab sang; App ELF và job BM theo variant này như hiện nay.
+- **From checked-out commit**: Repository (Browse…), Branch (Checkout…), Commit, Pipeline (trạng thái; WFlash tự chờ, như `POLL_S` = 30 s, tối đa 60 phút), Job. Với **FFI**, có thêm ô **Build variant** (stingray_3p5mb_no_HTSM…), chuyển từ tab GitLab sang; App ELF theo variant này. BM dùng một job `build` cho mọi variant; variant strx đã bỏ (user, 2026-12-21).
 - **Manual**: Project, **Find by: Branch / tag | Commit**, bảng job thành công (Job · Commit · Finished). Job chọn được giữ qua các lần mở app.
   - *Branch / tag*: chọn ref, bảng liệt kê job của các pipeline trên ref đó (như Choose Job hiện nay).
   - *Commit* (user, 2026-12-21): gõ hash ngắn hoặc đầy đủ, bấm **Find**. WFlash đổi hash ngắn ra hash đầy đủ (`GET /projects/:id/repository/commits/:sha`), hiện commit (tiêu đề, branch), rồi liệt kê job thành công của pipeline của **đúng commit đó** (`firmware_fetch.find_build_jobs`, như From checked-out commit). Pipeline còn chạy thì chờ như From checked-out commit (⏳, `POLL_S`, tối đa 60 phút). Hash không có, không đủ để xác định một commit, hoặc commit không có pipeline: báo lỗi có hint, không đổi nguồn đang có.
   - Với FFI, job lấy theo build variant như From checked-out commit; App ELF cùng commit.
-- **Local**: File (Browse…), nhắc không xoá/di chuyển file. Offset của dòng.
+- **Local**: File (Browse…). Popup không có offset: offset chỉ sửa trên dòng ở tab Flash (user, 2026-12-21) và giữ nguyên khi đổi nguồn.
 - CAL chỉ có **Next to workspace** và **Local**.
 
 Mọi hành vi của "From checked-out commit" hiện nay giữ nguyên (tự nạp sau Checkout, Reload, quay lại cửa sổ; không bao giờ trong lúc flash; lỗi không tự thử lại cho tới khi commit, kết nối hoặc Reload đổi).
@@ -128,7 +128,7 @@ parts:
   - {role: hps, project: SUZ05_HPS_Production_Security-Impl, job: build_release,
      program: "out/bin/Radar_Platform_Gen7_Hps_SUZ05.cara", offset: 0x682000,
      symbol: {pattern: "out/bin/Radar_Platform_Gen7_Hps.elf"}}
-builds: <giữ nguyên: variant → ffi_job, elf_job, bm_job>
+builds: <variant → ffi_job, elf_job; 3 variant stingray, bm_job = build>
 ```
 
 Tên khoá cụ thể chốt trong plan. `winidea_entry` / `winidea_app` không còn cần: WFlash không tìm dòng theo tên nữa.
