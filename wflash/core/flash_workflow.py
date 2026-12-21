@@ -26,6 +26,10 @@ KEPT_HINT = (
     "Debug > Download, or use Tools > Restore winIDEA files…. "
 )
 
+# An error no layer classified (a bug, or a binding exception that escaped the adapter): the
+# binding text goes to the log and to __cause__, never into the message the popup shows.
+UNEXPECTED_MESSAGE = "The flash stopped on an unexpected error."
+UNEXPECTED_HINT = "The detail is in the log. Export a debug bundle (File > Export debug bundle…) and send it with the report."
 
 # A restore that fails once it has started writing (Tools > Restore winIDEA files…).
 MIXED_HINT = (
@@ -90,8 +94,9 @@ class FlashWorkflow:
             self._mark_failure(exc)
             raise
         except Exception as exc:
+            log.exception("The flash workflow stopped on an unexpected error")
             self.ctx.add_error(exc)
-            wrapped = FlashError(f"{type(exc).__name__}: {exc}")
+            wrapped = FlashError(UNEXPECTED_MESSAGE, hint=UNEXPECTED_HINT)
             self._mark_failure(wrapped)
             raise wrapped from exc
         self._step(Step.DONE)

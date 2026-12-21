@@ -6,7 +6,15 @@ from wflash.core.debug_bundle import DebugContext
 from wflash.core.errors import BenchSwitchError, CancelledError as _Cancelled, FlashError, WinIDEAError
 from wflash.core.fake_adapter import SYMBOL_APP as _APP, FakeWinIDEAAdapter
 from wflash.core.file_list import DownloadRow, FileList, SymbolFile
-from wflash.core.flash_workflow import KEPT_HINT, MIXED_HINT, FlashRequest, FlashWorkflow, Step, restore_file_list
+from wflash.core.flash_workflow import (
+    KEPT_HINT,
+    MIXED_HINT,
+    UNEXPECTED_MESSAGE,
+    FlashRequest,
+    FlashWorkflow,
+    Step,
+    restore_file_list,
+)
 from wflash.core.winidea_adapter import DOWNLOADS
 from wflash.core.winidea_files import snapshot as _snapshot
 
@@ -98,14 +106,31 @@ def test_connection_lost_after_writing_keeps_the_written_list():
     assert Step.DONE not in steps
 
 
-def test_unexpected_error_after_writing_is_wrapped_with_the_kept_hint():
+def test_unexpected_error_after_writing_is_wrapped_with_the_kept_hint(caplog):
+    import logging
+
     class Broken(FakeWinIDEAAdapter):
         def download(self, progress, cancel, timeout_s, **_kwargs):
             raise RuntimeError("COM error")
 
-    error = run_files(Broken())[2]
-    assert isinstance(error, FlashError) and "RuntimeError: COM error" in str(error)
+    with caplog.at_level(logging.ERROR, logger="wflash"):
+        error = run_files(Broken())[2]
+    assert isinstance(error, FlashError)
+    assert str(error) == UNEXPECTED_MESSAGE  # binding text stays out of the popup
+    assert isinstance(error.__cause__, RuntimeError)
     assert error.hint.startswith(KEPT_HINT) and error.hint.count(KEPT_HINT) == 1
+    assert error.hint != KEPT_HINT  # the advice for the error itself follows
+    assert any(r.exc_info and "COM error" in str(r.exc_info[1]) for r in caplog.records)
+
+
+def test_unexpected_error_before_writing_has_advice_but_no_kept_hint():
+    class Broken(FakeWinIDEAAdapter):
+        def get_info(self):
+            raise RuntimeError("COM error")
+
+    error = run_files(Broken())[2]
+    assert isinstance(error, FlashError) and str(error) == UNEXPECTED_MESSAGE
+    assert error.hint and KEPT_HINT not in error.hint
 
 
 def test_failure_while_writing_has_the_kept_hint():
