@@ -1,7 +1,7 @@
 # WFlash — Mỗi part một dòng, chọn nguồn từng part, WFlash quản lý danh sách file của winIDEA — Design Spec
 
 - Ngày: 2026-12-21
-- Trạng thái: mockup đã được user duyệt từng chi tiết, chờ review spec
+- Trạng thái: mockup đã duyệt; câu hỏi mở đã chốt (2026-12-21); chờ user duyệt spec
 - Mockup: https://claude.ai/artifact/QEPKXTap9Ar3hosime1XjW, artboard 19 (tab Flash) và 20 (popup Choose…). Artboard 17–18 là bản trước, đã bị thay.
 - Bằng chứng API: `docs/winidea_api_notes.md` Round 22 (spike 20: thêm/xoá dòng) và Round 23 (spike 21: mọi trường của một dòng)
 - Spec trước: `2026-11-09-wflash-gitlab-tab-design.md` (tab GitLab, sẽ bị bỏ), `2026-11-07-wflash-developer-debug-design.md`
@@ -152,6 +152,6 @@ Setting lưu theo `"<profile>#<part>"` như hiện nay: nguồn, repo, job Manua
 
 ## 8. Câu hỏi mở (chốt khi review spec)
 
-1. ELF của HPS thuộc application nào trong winIDEA: **App_M7**, hay App_A53/App_BBE? Spec đang giả định App_M7.
-2. Luồng profile không có `builds` (thẻ Load from GitLab, nhiều `sources`) có còn cần không? Chỉ còn `suz05.yaml` và nó có `builds`. Đề xuất: bỏ, để chỉ còn một luồng.
-3. Tools → Restore winIDEA files…: giữ trong phạm vi lần này (đề xuất), hay để sau?
+1. ~~ELF của HPS thuộc application nào~~ **App_M7** (user, 2026-12-21).
+2. ~~Luồng profile không có `builds`~~ **Bỏ** (user, 2026-12-21): thẻ Load from GitLab, `sources` và các bảng mapping cũ không còn; chỉ còn luồng part.
+3. ~~Tools → Restore winIDEA files…~~ **Giữ trong lần này** (user, 2026-12-21). Chỉ khôi phục danh sách file trong winIDEA, không khôi phục nội dung flash.
