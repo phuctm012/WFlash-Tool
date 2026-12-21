@@ -122,7 +122,20 @@ def find_commit(qtbot, dialog, text):
     dialog.ui.radioButton_findCommit.click()
     dialog.ui.lineEdit_commitHash.setText(text)
     dialog.ui.pushButton_findCommit.click()
-    qtbot.waitUntil(lambda: not dialog.busy(), timeout=5000)
+
+    def settled():
+        """The commit search itself ended: a result line or an error, not just a gap between workers.
+
+        Clicking Manual starts a branch search that the commit search supersedes, so "no source-
+        worker running" alone is briefly true between the two (flaky, final review 2026-12-21).
+        """
+        if dialog.busy():
+            return False
+        text = dialog.ui.label_findResult.text()
+        found = bool(text) and not text.endswith("\u2026")  # not "Looking for …" / "Reading …"
+        return found or not dialog.ui.label_sourceError.isHidden()
+
+    qtbot.waitUntil(settled, timeout=5000)
 
 
 def test_gui_source_three_choices_have_equal_width(qtbot, env):
