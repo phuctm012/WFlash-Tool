@@ -5,7 +5,7 @@ from responses import matchers
 
 from wflash.core.cancel import CancelToken
 from wflash.core.errors import ArtifactError, CancelledError, GitLabError
-from wflash.core.gitlab_client import GitLabClient, Job, Pipeline, Ref
+from wflash.core.gitlab_client import Commit, GitLabClient, Job, Pipeline, Ref
 from wflash.core.logging_setup import clear_secrets, redact
 
 BASE = "https://gitlab.example.com"
@@ -232,3 +232,46 @@ def test_list_jobs_can_keep_jobs_without_an_archive(client):
         json=[{"id": 3, "name": "manual_job", "stage": "build", "status": "manual", "artifacts": []}],
     )
     assert [j.status for j in client.list_jobs(42, 100, archived_only=False)] == ["manual"]
+
+
+FULL = "0123456789abcdef0123456789abcdef01234567"
+
+
+@responses.activate
+def test_get_commit_by_short_hash(client):
+    responses.get(f"{API}/projects/42/repository/commits/0123456",
+                  json={"id": FULL, "short_id": FULL[:8], "title": "Fix it"})
+    assert client.get_commit(42, "0123456") == Commit(FULL, FULL[:8], "Fix it")
+
+
+@responses.activate
+def test_get_commit_404_is_commit_specific(client):
+    responses.get(f"{API}/projects/42/repository/commits/deadbee", status=404, json={"message": "404 Commit Not Found"})
+    with pytest.raises(GitLabError) as ei:
+        client.get_commit(42, "deadbee")
+    assert "No commit deadbee" in str(ei.value)
+    assert "short hash must match exactly one commit" in ei.value.hint
+
+
+@responses.activate
+def test_get_commit_other_errors_keep_their_classification(client):
+    responses.get(f"{API}/projects/42/repository/commits/deadbee", status=401, json={})
+    with pytest.raises(GitLabError) as ei:
+        client.get_commit(42, "deadbee")
+    assert "401" in str(ei.value) and "Personal Access Token" in ei.value.hint
+
+
+@responses.activate
+def test_other_calls_keep_the_generic_404(client):
+    responses.get(f"{API}/projects/42/pipelines", status=404, json={})
+    with pytest.raises(GitLabError) as ei:
+        client.list_pipelines(42, "main")
+    assert "HTTP 404" in str(ei.value)
+
+
+@responses.activate
+def test_commit_branches_names_only(client):
+    responses.get(f"{API}/projects/42/repository/commits/{FULL}/refs",
+                  json=[{"type": "branch", "name": "main"}, {"type": "branch", "name": "dev"}],
+                  match=[matchers.query_param_matcher({"type": "branch", "per_page": "100", "page": "1"})])
+    assert client.commit_branches(42, FULL) == ["main", "dev"]

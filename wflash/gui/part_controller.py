@@ -1,16 +1,24 @@
-"""One part of the GitLab tab: App, Boot Manager or Flash Bootloader (spec 2026-11-09).
+"""One firmware part of the Program Files table: FFI, BM, FBL or HPS (spec 2026-12-21).
 
-Each part has a project, an optional repository (required for App), and a Firmware mode:
+No widgets: the rows (part_rows.py) and the Choose… popup (source_dialog.py) show this state
+and call these actions. Each part has a source, kept in the settings under "<profile>#<role>":
 
-- "commit": the firmware follows the commit checked out in the repository. After a Checkout,
-  a Reload, the window coming back to the front, or a build change, the part finds the
-  pipeline of that exact commit and loads its artifact (cache first). A job still on its way
-  is polled every POLL_S seconds for up to WAIT_LIMIT_S. Never during a flash; it never flashes.
-- "manual": the job is chosen in the Load from GitLab popup (Choose Job) and kept.
+- COMMIT "From checked-out commit": the firmware follows the commit checked out in the part's
+  repository. After a Checkout, a Reload, the window coming back to the front, or a build
+  change, the part finds the pipeline of that exact commit and loads its artifacts (cache
+  first). A job still on its way is polled every POLL_S seconds for up to WAIT_LIMIT_S.
+- MANUAL: a commit chosen in the popup (by branch/tag or by hash); loaded like COMMIT, and at
+  start-up taken from the download folder without a network call when it is still there.
+- LOCAL: a file on this PC. Its symbol row is "—" (ruling R6).
+- NOT_SET: nothing chosen; the row cannot be ticked, and its symbol row is "—" too.
+
+Never during a flash, and it never flashes.
 
 Threading (CLAUDE.md): this is a QObject built on the GUI thread, so its bound methods are
-valid slots for WorkerRegistry (rule 8). `_generation` is bumped before anything is cancelled
-and every completion slot drops a result started under an older generation (rule 4).
+valid slots for WorkerRegistry (rule 8). Every result is dropped unless the generation it
+started under is still current (rule 4): `_generation` is bumped before a source change or an
+abort cancels anything, and a single superseded load is marked stale (`_invalidate`) before it
+is cancelled, so a repository read running at the same time is not lost.
 """
 from __future__ import annotations
 
@@ -20,14 +28,16 @@ from functools import partial
 from pathlib import Path, PurePath
 
 from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtWidgets import QFileDialog, QMenu
 
 from wflash.core.artifact_cache import MARKER, NamedArtifactCache, build_cache_path, debug_cache_path
-from wflash.core.errors import PipelineNotReady, WFlashError
+from wflash.core.errors import PipelineNotReady, ProfileError, WFlashError
+from wflash.core.file_list import Row, State
+from wflash.core.file_matcher import find_files
 from wflash.core.firmware_fetch import fetch_named_artifact, find_commit_jobs
 from wflash.core.firmware_source import FirmwareSource
 from wflash.core.gitlab_url import project_path, split_gitlab_url
 from wflash.core.logging_setup import get_logger
+from wflash.core.profile import PartSpec
 from wflash.core.source_repo import RepoState, read_state
 from wflash.gui.workers import WorkerContext
 
@@ -36,10 +46,9 @@ log = get_logger("ui.part")
 SHORT = 8
 POLL_S = 30
 WAIT_LIMIT_S = 60 * 60
-COMMIT, MANUAL = "commit", "manual"
-LABELS = {"app": "Application", "bm": "Boot Manager", "fbl": "Flash Bootloader"}
-ROLES = {"app": ("ffi", "elf"), "bm": ("bm",), "fbl": ("fbl",)}
-NO_REPO = "-"
+COMMIT, MANUAL, LOCAL, NOT_SET = "commit", "manual", "local", ""
+NOT_SET_TEXT = "No source chosen. Click Choose\u2026"
+NO_SYMBOL = "\u2014"
 
 
 def _ref_of(source: FirmwareSource) -> str:
@@ -55,234 +64,213 @@ def error_text(exc: BaseException) -> str:
     return f"{message} {hint}".strip()
 
 
-def status_line(role: str, source: FirmwareSource) -> str:
+def status_line(label: str, source: FirmwareSource) -> str:
     """`FFI: <job> · <branch> · <commit8> · Cached` (spec 3.2)."""
     origin = source.cache_note.split(" · ")[0]
     fields = [source.job_name, _ref_of(source), source.commit[:SHORT], origin]
-    return f"{role.upper()}: " + " · ".join(f for f in fields if f)
+    return f"{label}: " + " · ".join(f for f in fields if f)
+
+
+def read_manual(text: str, role: str) -> dict:
+    """`part_manual` value -> {"commit", "ref", "files"}.
+
+    An old value `{role: {path, source}}` (GitLab tab, 2026-11-09) is read as `files`: the
+    part's own role is its program, "elf" the App symbol; the commit and ref come from them.
+    """
+    try:
+        data = json.loads(text or "{}")
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    if "commit" in data or "files" in data:
+        files = data.get("files")
+        return {"commit": str(data.get("commit") or ""), "ref": str(data.get("ref") or ""),
+                "files": dict(files) if isinstance(files, dict) else {}}
+    files = {}
+    for old, entry in data.items():
+        key = "symbol" if old == "elf" else "program" if old == role else None
+        if key and isinstance(entry, dict):
+            files[key] = entry
+    commit = ref = ""
+    for key in ("program", "symbol"):
+        source = (files.get(key) or {}).get("source")
+        if isinstance(source, dict) and source.get("commit") and not commit:
+            commit = str(source["commit"])
+            detail = str(source.get("detail") or "").split(" · ")
+            ref = detail[1] if len(detail) > 1 else ""
+    return {"commit": commit, "ref": ref, "files": files}
 
 
 class PartController(QObject):
-    """State and actions of one part; the widgets live in main_window.ui, named after the part."""
+    """State and actions of one part; the rows and the popup show it."""
 
     firmwareChanged = Signal()
     busyChanged = Signal()
     progress = Signal(object, str)  # percent or None, text (shown on the Flash bar)
 
-    def __init__(self, host, name: str) -> None:
+    def __init__(self, host, spec: PartSpec) -> None:
+        if spec.role == "cal":
+            raise ValueError("The CAL part has no PartController: its row is built from the workspace.")
         super().__init__(host)
         self.host = host
-        self.name = name
-        self.label = LABELS[name]
-        self.roles = ROLES[name]
-        ui = host.ui
-        self.w_project = getattr(ui, f"lineEdit_{name}Project")
-        self.w_repo = getattr(ui, f"lineEdit_{name}Repo")
-        self.w_browse = getattr(ui, f"pushButton_{name}Browse")
-        self.w_branch = getattr(ui, f"label_{name}Branch")
-        self.w_checkout = getattr(ui, f"pushButton_{name}Checkout")
-        self.w_commit = getattr(ui, f"label_{name}Commit")
-        self.w_reload = getattr(ui, f"pushButton_{name}Reload")
-        self.w_mode_commit = getattr(ui, f"radioButton_{name}Commit")
-        self.w_mode_manual = getattr(ui, f"radioButton_{name}Manual")
-        self.w_choose = getattr(ui, f"pushButton_{name}ChooseJob")
-        self.w_status = getattr(ui, f"label_{name}Status")
-        self.w_build = ui.comboBox_appBuild if name == "app" else getattr(ui, f"label_{name}Build")
+        self.spec = spec
+        self.role = spec.role
+        self.label = spec.display_label
 
         self.profile = None
         self.profile_file = ""
+        self.source = NOT_SET
+        self.repo = ""
+        self.project = spec.project or ""
+        self.manual: dict = {"commit": "", "ref": "", "files": {}}
+        self.local_path = ""
+        self.status = ""
         self.repo_state: RepoState | None = None
         self.loaded: dict[str, tuple[Path, FirmwareSource]] = {}
         self._loaded_key: tuple | None = None  # (commit, jobs, project) last tried; blocks automatic retries
-        self._loaded_for: tuple | None = None  # (commit, jobs, project) of what `loaded` holds by commit
+        self._loaded_for: tuple | None = None  # (commit, jobs, project) of what `loaded` holds
         self._generation = 0
         self._starts: dict[str, int] = {}  # worker key -> generation at start (rule 4)
         self._repo_key: str | None = None
         self._load_key: str | None = None
         self._load_for: tuple | None = None
-        self._reported: tuple | None = None  # a not-ready report already shown for this key
+        self._reported: tuple | None = None  # a failure already logged for this key
         self._failed = False  # the last load failed; `_loaded_key` then blocks only automatic retries
         self._pending_after_flash = False
         self._wait_started: float | None = None
-        self._wait_timer = QTimer(self)
+        self._wait_timer = QTimer(self)  # rule 6: built here, on the GUI thread
         self._wait_timer.setSingleShot(True)
         self._wait_timer.timeout.connect(self._on_wait_tick)
 
-        self.w_browse.clicked.connect(self._browse)
-        self.w_repo.editingFinished.connect(self._on_repo_edited)
-        self.w_project.editingFinished.connect(self._on_project_edited)
-        self.w_reload.clicked.connect(self.reload)
-        self.w_checkout.clicked.connect(self.open_checkout)
-        self.w_mode_commit.toggled.connect(self._on_mode_toggled)
-        self.w_choose.clicked.connect(self._on_choose_clicked)
-        if name == "app":
-            # Designer cannot attach a menu to a button: FFI and ELF are chosen one by one.
-            self._choose_menu = QMenu(self.w_choose)
-            self._choose_menu.addAction("FFI (.s3)…").triggered.connect(partial(self.choose_job, "ffi"))
-            self._choose_menu.addAction("ELF (.elf)…").triggered.connect(partial(self.choose_job, "elf"))
-
     # -- configuration ------------------------------------------------------------------
     def key(self) -> str:
-        return f"{self.profile_file}#{self.name}"
+        return f"{self.profile_file}#{self.role}"
 
     def default_project(self) -> str:
-        if self.profile is None:
-            return ""
-        if self.name == "app":
-            return self.profile.gitlab.project
-        source = self.profile.debug_sources.get(self.name)
-        return source.project if source else ""
+        return self.spec.project or ""
 
     def full_project(self) -> str:
-        text = self.w_project.text().strip() or self.default_project()
+        text = self.project.strip() or self.default_project()
         return project_path(split_gitlab_url(self.host.gitlab_url())[1], text)
 
+    def _artifacts(self) -> list[tuple[str, str]]:
+        """[("program", job), ("symbol", job)?] of the current build; [] when it needs one and has none."""
+        try:
+            return self.spec.artifacts(self.host.current_build())
+        except ProfileError as exc:
+            log.warning("%s: %s", self.label, error_text(exc))
+            return []
+
     def jobs(self) -> list[str]:
-        build = self.host.current_build()
-        if self.name == "app":
-            return [build.ffi_job, build.elf_job] if build else []
-        if self.name == "bm":
-            return [build.bm_job] if build else []
-        source = self.profile.debug_sources.get("fbl") if self.profile else None
-        return [source.job or "build"] if source else []
-
-    def available(self) -> bool:
-        if self.profile is None or not self.profile.builds:
-            return False
-        return self.name == "app" or self.name in self.profile.debug_sources
-
-    def has_repo(self) -> bool:
-        return bool(self.w_repo.text().strip())
-
-    @property
-    def mode(self) -> str:
-        return COMMIT if self.w_mode_commit.isChecked() else MANUAL
+        return [job for _key, job in self._artifacts()]
 
     def configure(self, profile, profile_file: str) -> None:
-        """A profile was selected: fill the fields from the settings and the profile."""
+        """A profile was selected: take the part's source from the settings."""
         self.abort()
         self.profile = profile
         self.profile_file = profile_file
+        self._reset_firmware()
         self.repo_state = None
-        self.loaded = {}
-        self._loaded_key = self._reported = None
         settings = self.host.settings
-        if not self.available():
-            return
-        self.w_project.setText(settings.part_projects.get(self.key(), "") or self.default_project())
-        self.w_repo.setText(settings.part_repos.get(self.key(), ""))
-        mode = settings.part_modes.get(self.key(), COMMIT if self.has_repo() or self.name == "app" else MANUAL)
-        self._set_mode(mode, save=False)
-        self._update_build_text()
-        self._show_repo_state(None)
-        self._restore_manual()
-        self._update_controls()
+        key = self.key()
+        self.repo = settings.part_repos.get(key, "")
+        self.project = settings.part_projects.get(key, "") or self.default_project()
+        self.local_path = settings.part_local.get(key, "")
+        self.manual = read_manual(settings.part_manual.get(key, ""), self.role)
+        mode = settings.part_modes.get(key)
+        if mode is None:  # never chosen: a repository already set means From checked-out commit
+            mode = COMMIT if self.repo else NOT_SET
+        self.source = mode if mode in (COMMIT, MANUAL, LOCAL) else NOT_SET
+        if self.source == MANUAL:
+            self._start_manual()
+        elif self.source == COMMIT and not self.repo:
+            self._show_status(f"Choose the {self.label} repository, or another source.")
+        else:
+            self._show_status("")
         self.refresh_repo()
 
-    def _set_mode(self, mode: str, save: bool = True) -> None:
-        for widget in (self.w_mode_commit, self.w_mode_manual):
-            widget.blockSignals(True)
-        self.w_mode_commit.setChecked(mode == COMMIT)
-        self.w_mode_manual.setChecked(mode != COMMIT)
-        for widget in (self.w_mode_commit, self.w_mode_manual):
-            widget.blockSignals(False)
-        if save:
-            self.host.settings.part_modes[self.key()] = mode
-            self.host._save_settings()
-
-    def _update_build_text(self) -> None:
-        if self.name != "app":
-            jobs = self.jobs()
-            self.w_build.setText(jobs[0] if jobs else "-")
-
-    def on_build_changed(self) -> None:
-        self._update_build_text()
-        self._stop_waiting()
-        self._reported = None
-        if self.mode == COMMIT:
-            self.load_for_commit()
-
-    # -- user edits ---------------------------------------------------------------------
-    def _browse(self, *_args) -> None:
-        folder = QFileDialog.getExistingDirectory(self.host, f"{self.label} repository", self.w_repo.text())
-        if folder:
-            self.w_repo.setText(folder)
-            self._on_repo_edited()
-
-    def _on_repo_edited(self, *_args) -> None:
-        if self.profile is None:
-            return
-        path = self.w_repo.text().strip()
+    # -- choosing the source (each action saves) ------------------------------------------
+    def set_commit_source(self, repo: str, project: str) -> None:
+        self._switch(COMMIT)
+        self.repo = repo.strip()
+        self._set_project(project)
         repos = self.host.settings.part_repos
-        if path:
-            repos[self.key()] = path
+        if self.repo:
+            repos[self.key()] = self.repo
         else:
             repos.pop(self.key(), None)
-            if self.name != "app" and self.mode == COMMIT:
-                self._set_mode(MANUAL)  # no repository: the job is chosen manually
-                self._take_mode_firmware()
-        self.host._save_settings()
-        self._update_controls()
+        self.repo_state = None
+        self._save_mode()
+        self._show_status("" if self.repo else f"Choose the {self.label} repository, or another source.")
         self.refresh_repo()
 
-    def _on_project_edited(self, *_args) -> None:
-        if self.profile is None:
-            return
-        text = self.w_project.text().strip()
+    def set_manual_source(self, project: str, commit: str, ref: str) -> None:
+        commit = commit.strip()
+        before = self.full_project()
+        self._set_project(project)
+        same = commit == self.manual.get("commit") and self.full_project() == before
+        files = self.manual.get("files", {}) if same else {}
+        self._switch(MANUAL)
+        self.manual = {"commit": commit, "ref": ref.strip(), "files": files}
+        self._save_manual()
+        self._save_mode()
+        self._start_manual()
+        self.refresh_repo()  # the popup still shows the repository of the part
+
+    def set_local_source(self, path: str) -> None:
+        self._switch(LOCAL)
+        self.local_path = path.strip()
+        local = self.host.settings.part_local
+        if self.local_path:
+            local[self.key()] = self.local_path
+        else:
+            local.pop(self.key(), None)
+        self._save_mode()
+        self._show_status("")
+
+    def clear_source(self) -> None:
+        self._switch(NOT_SET)
+        self._save_mode()
+        self._show_status("")
+
+    def _switch(self, source: str) -> None:
+        """Drop everything of the previous source. Rule 4: bump the generation, then cancel."""
+        self._generation += 1
+        self.host._workers.cancel(self._load_key)
+        self._stop_waiting()
+        self._pending_after_flash = False
+        self.source = source
+        self._reset_firmware()
+
+    def _reset_firmware(self) -> None:
+        self.loaded = {}
+        self._loaded_key = self._loaded_for = self._load_for = self._reported = None
+        self._failed = False
+        self.status = ""
+
+    def _set_project(self, project: str) -> None:
+        text = project.strip()
         projects = self.host.settings.part_projects
         if not text or text == self.default_project():
             projects.pop(self.key(), None)
-            self.w_project.setText(self.default_project())
+            self.project = self.default_project()
         else:
             projects[self.key()] = text
+            self.project = text
+
+    def _save_mode(self) -> None:
+        self.host.settings.part_modes[self.key()] = self.source
         self.host._save_settings()
 
-    def _on_mode_toggled(self, *_args) -> None:
-        if self.profile is None:
-            return
-        self.host.settings.part_modes[self.key()] = self.mode
-        self.host._save_settings()
-        self._stop_waiting()
-        self._reported = None
-        if self.mode == MANUAL and self.loading():
-            # Rule 4: the commit load still on its way must not overwrite a manual choice.
-            self._generation += 1
-            self.host._workers.cancel(self._load_key)
-            self._load_for = None
-        self._take_mode_firmware()
-
-    def _take_mode_firmware(self) -> None:
-        """What is loaded belongs to the other mode: never show (or flash) a manual job as
-        "From commit", or the commit's firmware as "Manual". The commit is loaded again
-        (from the cache when it was downloaded before); Manual gets its remembered job back."""
-        self.loaded = {}
-        self._loaded_key = None
-        self._failed = False
-        self.host.drop_part_firmware(self)
-        self._update_controls()
-        if self.mode == COMMIT:
-            self._show_status("")
-            self.load_for_commit()
-        else:
-            self._restore_manual()
-            if not self.loaded:
-                self._show_status("Press Choose Job to pick a job.")
-
-    def _on_choose_clicked(self, *_args) -> None:
-        if self.name == "app":
-            self._choose_menu.exec(self.w_choose.mapToGlobal(self.w_choose.rect().bottomLeft()))
-        else:
-            self.choose_job(self.roles[0])
-
-    def choose_job(self, role: str, *_args) -> None:
-        self.host.open_part_dialog(self, role)
+    def _save_manual(self) -> None:
+        self.host.settings.part_manual[self.key()] = json.dumps(self.manual)
 
     def open_checkout(self, *_args) -> None:
-        path = self.w_repo.text().strip()
-        if path and not self.host.flash_active() and not self.host._closing:
-            self.host.open_checkout_for(self, Path(path))
+        if self.repo and not self.host.flash_active() and not self.host._closing:
+            self.host.open_checkout_for(self, Path(self.repo))
 
-    # -- controls and status ------------------------------------------------------------
+    # -- queries ------------------------------------------------------------------------
     def busy(self) -> bool:
         return self.host._workers.is_running(self._repo_key) or self.host._workers.is_running(self._load_key)
 
@@ -292,51 +280,35 @@ class PartController(QObject):
     def waiting(self) -> bool:
         return self._wait_timer.isActive()
 
-    def _update_controls(self) -> None:
-        flashing = self.host.flash_active()
-        repo = self.has_repo()
-        idle = not flashing and not self.loading()
-        self.w_checkout.setEnabled(repo and idle)
-        self.w_reload.setEnabled(repo and not flashing)
-        self.w_mode_commit.setEnabled(repo or self.name == "app")
-        if not repo and self.name != "app" and self.mode == COMMIT:
-            self._set_mode(MANUAL, save=False)
-        self.w_choose.setEnabled(self.mode == MANUAL and idle)
-        for widget in (self.w_project, self.w_repo, self.w_browse, self.w_mode_manual):
-            widget.setEnabled(not flashing)
-        if self.name == "app":
-            self.w_build.setEnabled(not flashing and not self.loading())
+    def target_commit(self) -> str | None:
+        if self.source == COMMIT:
+            return self.repo_state.commit if self.repo_state is not None else None
+        if self.source == MANUAL:
+            return self.manual.get("commit") or None
+        return None
 
-    def set_flashing(self, flashing: bool) -> None:
-        self._update_controls()
-        if not flashing and self._pending_after_flash:
-            self._pending_after_flash = False
-            self.load_for_commit()
-
-    def _show_repo_state(self, state: RepoState | None, error: str = "") -> None:
-        self.repo_state = state
-        if state is None:
-            self.w_branch.setText(NO_REPO)
-            self.w_commit.setText(error or NO_REPO)
-            return
-        self.w_branch.setText(state.branch or "(detached)")
-        changes = (f"{len(state.changes)} file(s) have local changes." if state.dirty else "No local changes.")
-        self.w_commit.setText(f"{state.commit[:SHORT]} · {changes}")
+    def commit_key(self) -> tuple | None:
+        commit = self.target_commit()
+        jobs = self.jobs()
+        if not commit or not jobs:
+            return None
+        return (commit, tuple(jobs), self.full_project())
 
     def stale_reason(self) -> str:
-        """From commit: the firmware held must be that of the repository's exact commit, build and
-        project (CLAUDE.md: never from another commit). "" when it is, or nothing is loaded."""
-        if not self.available() or self.mode != COMMIT or not self.loaded:
+        """The firmware held must be that of the target commit, build and project (CLAUDE.md:
+        never from another commit). "" when it is, or nothing is loaded."""
+        if self.source not in (COMMIT, MANUAL) or not self.loaded:
             return ""
         key = self.commit_key()
         if key == self._loaded_for:
             return ""
-        if self.repo_state is None:
-            return f"{self.label}: the repository cannot be read. Reload it, or select Manual."
-        held = self._loaded_for[0][:SHORT] if self._loaded_for else "?"
-        if self._loaded_for is not None and self._loaded_for[0] != self.repo_state.commit:
-            return (f"{self.label} firmware is for commit {held}, but the repository is at "
-                    f"{self.repo_state.commit[:SHORT]}. Wait for its pipeline, or select Manual.")
+        if self.source == COMMIT and self.repo_state is None:
+            return f"{self.label}: the repository cannot be read. Reload it, or choose another source."
+        target = self.target_commit() or ""
+        if self._loaded_for is not None and self._loaded_for[0] != target:
+            where = "the repository is at" if self.source == COMMIT else "Manual is set to"
+            return (f"{self.label} firmware is for commit {self._loaded_for[0][:SHORT]}, but {where} "
+                    f"{target[:SHORT]}. Wait for its pipeline, or choose another source.")
         return self._mismatch_reason(key)
 
     def _mismatch_reason(self, key: tuple | None) -> str:
@@ -353,43 +325,82 @@ class PartController(QObject):
         if self.loading() or self.waiting():
             why = "Loading it…"
         elif self._failed and self._load_for == wanted:
-            why = self.status_text()
+            why = self.status
         else:
             why = "Click Reload."
         return f"{self.label} firmware is not from {what}. {why}"
 
-    def status_text(self) -> str:
-        return self.w_status.text()
+    # -- rows ---------------------------------------------------------------------------
+    def program_row(self, ticked: bool, offset: int | None) -> Row:
+        state, path, problem, commit = self._row_state("program", self.spec.program)
+        return Row(self.role, self.label, path, ticked and state is not State.NOT_SET, state,
+                   offset, self.spec.offset, commit, problem)
+
+    def symbol_row(self, ticked: bool) -> Row | None:
+        if self.spec.symbol is None:
+            return None
+        key, label = f"sym:{self.role}", self.spec.symbol_label
+        if self.source in (LOCAL, NOT_SET):  # ruling R6: nothing follows a Local part or no source
+            return Row(key, label, None, False, State.NOT_SET, problem=NO_SYMBOL)
+        artifact = "symbol" if any(k == "symbol" for k, _job in self._artifacts()) else "program"
+        state, path, problem, commit = self._row_state(artifact, self.spec.symbol.pattern)
+        return Row(key, label, path, ticked and state is not State.NOT_SET, state, commit=commit, problem=problem)
+
+    def _row_state(self, artifact: str, pattern: str) -> tuple[State, Path | None, str, str]:
+        """(state, file, problem, short commit) of the row taking `pattern` from `artifact`."""
+        if self.source == NOT_SET:
+            return State.NOT_SET, None, NOT_SET_TEXT, ""
+        if self.source == LOCAL:
+            if not self.local_path:
+                return State.MISSING, None, "No file chosen. Click Choose\u2026", ""
+            path = Path(self.local_path)
+            if not path.is_file():
+                return State.MISSING, path, f"File not found: {path}", ""
+            return State.READY, path, "", ""
+        if self.loading():
+            return State.LOADING, None, self.status or "Loading\u2026", ""
+        if self.waiting():
+            return State.WAITING, None, self.status, ""
+        stale = self.stale_reason()
+        if stale:
+            return State.FAILED, None, stale, ""
+        if self._failed or artifact not in self.loaded:
+            if self.busy():  # the repository is being read
+                return State.LOADING, None, "Reading the repository\u2026", ""
+            return State.FAILED, None, self.status or "Not loaded yet. Click Reload.", ""
+        folder, source = self.loaded[artifact]
+        matches = find_files(folder, pattern)
+        if len(matches) != 1:
+            return State.FAILED, None, f"{len(matches)} files match {pattern} in the artifact; choose Local.", ""
+        return State.READY, matches[0], "", source.commit[:SHORT]
 
     def _show_status(self, text: str | None = None) -> None:
         if text is None:
-            text = "\n".join(status_line(role, src) for role, (_p, src) in self.loaded.items())
-        self.w_status.setText(text)
+            labels = {"program": self.label, "symbol": self.spec.symbol_label}
+            text = "\n".join(status_line(labels[key], src) for key, (_p, src) in self.loaded.items())
+        self.status = text
         self.firmwareChanged.emit()
 
     # -- repository ---------------------------------------------------------------------
     def refresh_repo(self, *_args) -> None:
-        if not self.available() or self.host._closing:
+        if self.profile is None or self.host._closing or not self.repo:
             return
-        path = self.w_repo.text().strip()
-        if not path:
-            self._show_repo_state(None)
-            if self.name == "app" and self.mode == COMMIT and not self.loaded:
-                self._show_status("Choose the App repository, or select Manual.")
-            return
-        if self.host._workers.is_running(self._repo_key):
+        if self.host._workers.is_running(self._repo_key) and self._starts.get(self._repo_key) == self._generation:
             return
         self._repo_key = self.host._workers.start(
-            f"part-repo-{self.name}", partial(_read_repo, Path(path)),
+            f"part-repo-{self.role}", partial(_read_repo, Path(self.repo)),
             on_succeeded=self._on_repo_read, on_failed=self._on_repo_failed, on_finished=self._on_worker_finished,
         )
         self._starts[self._repo_key] = self._generation
         self.busyChanged.emit()
 
     def reload(self, *_args) -> None:
-        """Reload button: read the repository again and try the load again, even after a failure."""
+        """Reload: read the repository again and try the load again, even after a failure."""
         self.retry()
-        self.refresh_repo()
+        if self.source == COMMIT:
+            self.refresh_repo()
+        elif self.source == MANUAL:
+            self.load_for_target()
 
     def retry(self) -> None:
         """Forget a failed load so the next trigger tries again (connection or settings changed)."""
@@ -398,88 +409,119 @@ class PartController(QObject):
             self._reported = None
 
     def on_window_activated(self) -> None:
-        if self.available() and self.has_repo() and not self.host.flash_active():
+        if self.profile is None or self.host.flash_active():
+            return
+        if self.source == COMMIT and self.repo:
             self.refresh_repo()
+        elif self.source == LOCAL:
+            self.firmwareChanged.emit()  # the file may have gone meanwhile
+
+    def on_build_changed(self) -> None:
+        self._stop_waiting()
+        self._reported = None
+        if self.source in (COMMIT, MANUAL):
+            self.load_for_target()
+            self.firmwareChanged.emit()
+
+    def set_flashing(self, flashing: bool) -> None:
+        if not flashing and self._pending_after_flash:
+            self._pending_after_flash = False
+            self.load_for_target()
 
     def _stale(self, key: str) -> bool:
         return self.host._closing or self._starts.pop(key, None) != self._generation
+
+    def _invalidate(self, key: str | None) -> None:
+        """Rule 4 for one worker: mark its result stale, then cancel it."""
+        self._starts.pop(key, None)
+        self.host._workers.cancel(key)
 
     def _on_repo_read(self, key: str, state: RepoState) -> None:
         if self._stale(key):
             return
         moved = self.repo_state is None or self.repo_state.commit != state.commit
-        self._show_repo_state(state)
-        if moved:
-            self._stop_waiting()
-        if self.mode == COMMIT:
-            self.load_for_commit()
+        self.repo_state = state
+        if self.source == COMMIT:
+            if moved:
+                self._stop_waiting()
+            self.load_for_target()
+        self.firmwareChanged.emit()
 
     def _on_repo_failed(self, key: str, exc: BaseException) -> None:
         if self._stale(key):
             return
-        self._show_repo_state(None, error_text(exc))
+        self.repo_state = None
+        if self.source == COMMIT:
+            self._show_status(error_text(exc))
+        else:
+            self.firmwareChanged.emit()
 
-    # -- loading by commit --------------------------------------------------------------
-    def commit_key(self) -> tuple | None:
-        state = self.repo_state
-        jobs = self.jobs()
-        if state is None or not jobs:
-            return None
-        return (state.commit, tuple(jobs), self.full_project())
-
-    def load_for_commit(self, *_args) -> None:
-        """Load the artifact of the checked-out commit, unless it is loaded or being loaded."""
-        if not self.available() or self.mode != COMMIT or self.host._closing or not self.host.part_enabled(self.name):
+    # -- loading a commit (COMMIT and MANUAL) ---------------------------------------------
+    def load_for_target(self, *_args) -> None:
+        """Load the artifacts of the target commit, unless they are loaded or being loaded."""
+        if self.profile is None or self.source not in (COMMIT, MANUAL) or self.host._closing:
             return
         key = self.commit_key()
         if key is None or key == self._loaded_key or (self.loading() and key == self._load_for):
             return
         if self.host.flash_active():
             self._pending_after_flash = True
+            self._show_status("Loads after the flash.")
             return
         if self.loading():
-            self.host._workers.cancel(self._load_key)  # the commit moved on: the old load is stale
-        state = self.repo_state
+            self._invalidate(self._load_key)  # the target moved on: the old load is stale
+        sha = key[0]
         build = self.host.current_build()
-        settings = self.host.gitlab_settings()
-        roles = self.roles
-        rels = [self._cache_rel(role, state, job, build) for role, job in zip(roles, self.jobs())]
+        if self.source == COMMIT:
+            ref = (self.repo_state.branch if self.repo_state else "") or "detached"
+        else:
+            ref = self.manual.get("ref") or "manual"
+        artifacts = self._artifacts()
+        keys = [name for name, _job in artifacts]
+        rels = [self._cache_rel(name, job, sha, ref, build) for name, job in artifacts]
+        # Every part's loaded folders, read here on the GUI thread: the cache prune of this load
+        # must not delete what another part (or this one, until it is replaced) shows and flashes.
+        loaded = list(self.host.loaded_artifact_folders())
         self._load_for = key
-        self._show_status(f"Looking for {', '.join(self.jobs())} of {state.commit[:SHORT]}…")
+        self._show_status(f"Looking for {', '.join(key[1])} of {sha[:SHORT]}…")
         self._load_key = self.host._workers.start(
-            f"part-load-{self.name}",
-            partial(_load_commit, self.host._client_factory, settings, key[2], state, list(key[1]), list(roles), rels),
+            f"part-load-{self.role}",
+            partial(_load_commit, self.host._client_factory, self.host.gitlab_settings(), key[2], sha,
+                    list(key[1]), keys, rels, loaded),
             on_succeeded=self._on_loaded, on_failed=self._on_load_failed,
             on_finished=self._on_worker_finished, on_progress=self._on_progress,
         )
         self._starts[self._load_key] = self._generation
-        self._update_controls()
         self.busyChanged.emit()
 
-    def _cache_rel(self, role: str, state: RepoState, job: str, build) -> PurePath:
-        if self.name == "app" and build is not None:
-            return build_cache_path(state.branch, state.commit, build.name, role.upper())
-        return debug_cache_path(role, state.branch or "detached", state.commit, job)
+    def _cache_rel(self, artifact: str, job: str, sha: str, ref: str, build) -> PurePath:
+        if self.role == "ffi" and build is not None:
+            return build_cache_path(ref, sha, build.name, "FFI" if artifact == "program" else "ELF")
+        return debug_cache_path(self.role, ref, sha, job)
 
     def _on_progress(self, percent, text: str) -> None:
         if not self.host._closing:
             self.progress.emit(percent, text)
 
     def _on_loaded(self, key: str, results) -> None:
-        if self._stale(key) or self.mode != COMMIT:
+        if self._stale(key) or self.source not in (COMMIT, MANUAL):
             return
         waited = self._wait_started is not None
         self._failed = False
-        self.loaded = {role: (path, source) for role, path, source in results}
+        self.loaded = {name: (path, source) for name, path, source in results}
         self._loaded_key = self._loaded_for = self._load_for
         self._reported = None
         self._stop_waiting()
-        for role, path, source in results:
-            log.info("%s loaded from its commit: %s (%s) from %s", role.upper(), source.title, source.cache_note, path)
-        self.host.take_part_firmwares(self, results)
+        for name, path, source in results:
+            log.info("%s %s loaded: %s (%s) from %s", self.label, name, source.title, source.cache_note, path)
+        if self.source == MANUAL:  # taken from the download folder at the next start-up
+            self.manual["files"] = {name: {"path": str(path), "source": source.to_dict()}
+                                    for name, path, source in results}
+            self._save_manual()
+            self.host._save_settings()
         self._show_status()
         if waited:  # the user may be elsewhere while the pipeline ran (spec 4.9)
-            commit = self.repo_state.commit[:SHORT] if self.repo_state else ""
+            commit = (self.target_commit() or "")[:SHORT]
             self.host.notify(f"Firmware ready: {self.label} {commit}".strip())
 
     def _on_load_failed(self, key: str, exc: BaseException) -> None:
@@ -495,26 +537,28 @@ class PartController(QObject):
         if self._reported != self._load_for:
             self._reported = self._load_for
             log.warning("%s: %s", self.label, text)
-        self._show_status(text)
         if not isinstance(exc, WFlashError):
             log.error("Loading %s failed: %s", self.label, exc)
-        # Not retried until something changes: commit, build, mode, the connection, or Reload.
+        # Not retried until something changes: commit, build, source, the connection, or Reload.
         self._loaded_key = self._load_for
+        self._show_status(text)
 
     def _on_worker_finished(self, _key: str) -> None:
         if self.host._closing:
             return
-        self._update_controls()
         self.busyChanged.emit()
+        self.firmwareChanged.emit()  # the row leaves LOADING
 
     # -- waiting for a pipeline ---------------------------------------------------------
     def _start_waiting(self) -> None:
         now = time.monotonic()
         if self._wait_started is None:
             self._wait_started = now
-            log.info("%s: waiting for the pipeline of %s", self.label, self.repo_state.commit[:SHORT] if self.repo_state else "?")
+            log.info("%s: waiting for the pipeline of %s", self.label, (self.target_commit() or "?")[:SHORT])
         if now - self._wait_started >= WAIT_LIMIT_S:
             self._stop_waiting()
+            self._failed = True
+            self._loaded_key = self._load_for
             self._show_status("Stopped waiting after 60 min.")
             return
         self._loaded_key = None
@@ -525,44 +569,46 @@ class PartController(QObject):
         self._wait_started = None
 
     def _on_wait_tick(self) -> None:
-        if self.host._closing or self.mode != COMMIT:
+        if self.host._closing or self.source not in (COMMIT, MANUAL):
             return
         self._load_for = None
-        self.load_for_commit()
+        self.load_for_target()
 
     # -- manual -------------------------------------------------------------------------
-    def take_manual(self, role: str, path: Path, source: FirmwareSource) -> None:
-        """Firmware chosen in the popup; remembered for the next session."""
-        self.loaded[role] = (path, source)
-        stored = json.loads(self.host.settings.part_manual.get(self.key(), "{}") or "{}")
-        stored[role] = {"path": str(path), "source": source.to_dict()}
-        self.host.settings.part_manual[self.key()] = json.dumps(stored)
-        self.host._save_settings()
-        self._show_status()
-
-    def _restore_manual(self) -> None:
-        if self.mode != MANUAL:
+    def _start_manual(self) -> None:
+        if self._restore_manual():
             return
-        try:
-            stored = json.loads(self.host.settings.part_manual.get(self.key(), "{}") or "{}")
-        except ValueError:
-            stored = {}
-        missing = False
-        restored = []
-        for role, entry in stored.items():
-            path = Path(entry.get("path", ""))
-            if role in self.roles and (path / MARKER).is_file():
-                source = FirmwareSource(**entry["source"])
-                self.loaded[role] = (path, source)
-                restored.append((role, path, source))
-            elif role in self.roles:
-                missing = True
-        if restored:
-            self.host.take_part_firmwares(self, restored)
-        if self.loaded:
-            self._show_status()
-        elif missing:
-            self._show_status("Previous job is no longer in the download folder.")
+        if not self.manual.get("commit"):
+            self._show_status("Choose a job: click Choose\u2026")
+            return
+        self.load_for_target()
+
+    def _restore_manual(self) -> bool:
+        """Every artifact of the chosen commit still in the download folder: take them, no network."""
+        commit = self.manual.get("commit")
+        artifacts = self._artifacts()
+        if not commit or not artifacts:
+            return False
+        restored = {}
+        for name, job in artifacts:
+            entry = self.manual.get("files", {}).get(name)
+            try:
+                path, source = Path(entry["path"]), FirmwareSource(**entry["source"])
+            except (KeyError, TypeError):
+                return False
+            if not (path / MARKER).is_file() or source.commit != commit or (source.job_name and source.job_name != job):
+                return False
+            restored[name] = (path, source)
+        self.loaded = restored
+        self._loaded_key = self._loaded_for = self.commit_key()
+        self._failed = False
+        log.info("%s: taken from the download folder (%s)", self.label, commit[:SHORT])
+        self._show_status()
+        return True
+
+    def loaded_folders(self) -> list[Path]:
+        """The download-folder entries this part's rows use now."""
+        return [path for path, _source in self.loaded.values()]
 
     # -- life cycle ---------------------------------------------------------------------
     def abort(self) -> None:
@@ -579,22 +625,25 @@ def _read_repo(path: Path, _ctx: WorkerContext) -> RepoState:
     return read_state(path)
 
 
-def _load_commit(client_factory, settings, project: str, state: RepoState, jobs: list[str], roles: list[str],
-                 rels: list[PurePath], ctx: WorkerContext):
-    """Worker: the named jobs of the commit's newest good pipeline, into folders named after them."""
+def _load_commit(client_factory, settings, project: str, sha: str, jobs: list[str], keys: list[str],
+                 rels: list[PurePath], loaded: list[Path], ctx: WorkerContext):
+    """Worker: the named jobs of the commit's newest good pipeline, into folders named after them.
+
+    `loaded` are the folders the parts show now (absolute: the cache root joined with one stays it);
+    the cache prune keeps them as well as this load's other folders.
+    """
     client = client_factory(settings)
     project_id = client.get_project_id(project)
-    rows = find_commit_jobs(client, project_id, state.commit, jobs, cancel=ctx.cancel)
+    rows = find_commit_jobs(client, project_id, sha, jobs, cancel=ctx.cancel)
     cache = NamedArtifactCache(settings.resolved_cache_dir(), settings.max_cached_jobs)
     results = []
-    for index, (role, row, rel) in enumerate(zip(roles, rows, rels)):
-        keep = [other for other in rels if other != rel]
+    for key, row, rel in zip(keys, rows, rels):
+        keep = [*(other for other in rels if other != rel), *loaded]
 
-        def on_bytes(done: int, total: int, role=role, row=row) -> None:
-            text = f"Downloading {role.upper()} artifact ({row.job_name} · {state.commit[:SHORT]})"
+        def on_bytes(done: int, total: int, row=row) -> None:
+            text = f"Downloading {row.job_name} artifact ({sha[:SHORT]})"
             ctx.progress(int(done * 100 / total) if total else None, text)
 
         path, source = fetch_named_artifact(client, project, project_id, row, cache, rel, on_bytes, ctx.cancel, keep)
-        results.append((role, path, source))
+        results.append((key, path, source))
     return results
-

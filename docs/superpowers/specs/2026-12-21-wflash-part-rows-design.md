@@ -1,7 +1,7 @@
 # WFlash — Mỗi part một dòng, chọn nguồn từng part, WFlash quản lý danh sách file của winIDEA — Design Spec
 
 - Ngày: 2026-12-21
-- Trạng thái: mockup đã duyệt; câu hỏi mở đã chốt (2026-12-21); chờ user duyệt spec
+- Trạng thái: đã cài đặt và kiểm tra trên macOS với fake adapter (walkthrough Phase 5.0, nhánh `feat/part-rows`); chưa chạy trên phần cứng, chờ Vòng 24 (`docs/windows_test_guide.md`)
 - Mockup: https://claude.ai/artifact/QEPKXTap9Ar3hosime1XjW, artboard 19 (tab Flash) và 20 (popup Choose…). Artboard 17–18 là bản trước, đã bị thay.
 - Bằng chứng API: `docs/winidea_api_notes.md` Round 22 (spike 20: thêm/xoá dòng) và Round 23 (spike 21: mọi trường của một dòng)
 - Spec trước: `2026-11-09-wflash-gitlab-tab-design.md` (tab GitLab, sẽ bị bỏ), `2026-11-07-wflash-developer-debug-design.md`

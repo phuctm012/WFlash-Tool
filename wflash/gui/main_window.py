@@ -2,13 +2,16 @@
 
 This module owns the state the mixins share (settings, adapter, debug context, worker
 registry, closing guard), the Setting tab (profile, folders, GitLab connection, winIDEA),
-the Load from GitLab popup, the theme, restoring the last session and the shutdown path.
+the GitLab connection the parts use, the Checkout popup, the theme, restoring the last
+session and the shutdown path. The tables are PartRowsMixin's, the Choose… popup is
+SourceDialogMixin's, Flash and Load to winIDEA are FlashMixin's.
 """
 from __future__ import annotations
 
 import base64
 import dataclasses
 from pathlib import Path
+from typing import Callable
 
 from PySide6.QtCore import QByteArray, QEvent, QThreadPool
 from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QMainWindow, QMessageBox
@@ -16,30 +19,48 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QMainWindow, QM
 from wflash import APP_AUTHOR, DISPLAY_VERSION
 from wflash.core.bench_switch import BENCHES, DEFAULT_BENCH, DEFAULT_ECU, ecu_label, ecus_of, wiring_text
 from wflash.core.debug_bundle import DebugContext
-from wflash.core.errors import CancelledError, ProfileError, WFlashError
+from wflash.core.errors import CancelledError, GitLabError, ProfileError, WFlashError
+from wflash.core.gitlab_client import GitLabClient
+from wflash.core.gitlab_url import split_gitlab_url
 from wflash.core.logging_setup import get_logger, redact, register_secret
 from wflash.core.profile import Profile, list_profiles, load_profile
 from wflash.core.settings import AppSettings, default_cache_dir, get_token, set_token
 from wflash.core.winidea_adapter import WinIDEAAdapter
 from wflash.gui.bench_strip import BenchStripMixin
+from wflash.gui.checkout_dialog import CheckoutDialog
 from wflash.gui.flash_mixin import FlashMixin
-from wflash.gui.gitlab_dialog import WORKER_PREFIX, ClientFactory, GitlabDialog, default_client_factory
-from wflash.gui.gitlab_tab import GitlabTabMixin
 from wflash.gui.log_panel import LogPanelMixin
-from wflash.gui.mapping_table import MappingTableMixin
 from wflash.gui.menu_actions import MenuActionsMixin
+from wflash.gui.part_controller import PartController
+from wflash.gui.part_rows import PartRowsMixin
+from wflash.gui.source_dialog import SourceDialogMixin
 from wflash.gui.style import apply_theme, repolish
 from wflash.gui.ui_main_window import Ui_MainWindow
 from wflash.gui.workers import WorkerRegistry
 
 log = get_logger("ui")
 
-# Bounded wait in closeEvent: long enough for a cancelled flash to roll back, short
+# Bounded wait in closeEvent: long enough for a cancelled flash or Load to disconnect, short
 # enough that a hung worker cannot freeze the app forever (threading rule 3).
 CLOSE_TIMEOUT_S = 15.0
 
+ClientFactory = Callable[[AppSettings], GitLabClient]
 
-class MainWindow(GitlabTabMixin, MappingTableMixin, FlashMixin, LogPanelMixin, MenuActionsMixin, BenchStripMixin,
+
+def default_client_factory(settings: AppSettings) -> GitLabClient:
+    """Called on a worker thread: builds a client from the settings and the keyring token."""
+    host = split_gitlab_url(settings.gitlab_url)[0]
+    token = get_token(settings.gitlab_url)
+    if not host or not token:
+        raise GitLabError(
+            "GitLab URL or token is not configured",
+            hint="Enter the GitLab URL and a Personal Access Token (scope read_api) in the Setting tab.",
+        )
+    # Always verified, against the system certificate store (wflash.core.system_certs).
+    return GitLabClient(host, token)
+
+
+class MainWindow(PartRowsMixin, SourceDialogMixin, FlashMixin, LogPanelMixin, MenuActionsMixin, BenchStripMixin,
                  QMainWindow):
     def __init__(
         self,
@@ -67,18 +88,21 @@ class MainWindow(GitlabTabMixin, MappingTableMixin, FlashMixin, LogPanelMixin, M
         self._workers = WorkerRegistry(self._pool, self)  # main thread, in __init__ (rule 6)
 
         self._init_log_panel()  # first, so the other parts' start-up is logged
-        self._init_mapping_table()
-        self._init_flash()
-        self._init_gitlab_tab()
+        self._init_flash()  # before the rows: they ask flash_active()
+        self._init_part_rows()
+        self._init_source_dialog()
         self._init_status_bar()
         self._init_menu()
-        # One dialog for the window's whole life: it is never deleted while one of its
-        # workers could still report to it (CLAUDE.md threading rules 1 and 4).
-        self._gitlab_dialog = GitlabDialog(self)
-        self._gitlab_dialog.firmwareReady.connect(self.on_firmware_ready)
+        self._side_progress = False
+        self._parts_flashing = False
+        # One popup each for the window's whole life, built here on the GUI thread: they are
+        # never deleted while one of their workers could still report (threading rules 1, 4, 6).
+        self._checkout_part: PartController | None = None
+        self._checkout_dialog = CheckoutDialog(self)
+        self._checkout_dialog.checkedOut.connect(self._on_checked_out)
+        self._checkout_dialog.activity.connect(self._on_checkout_activity)
         self.ui.comboBox_profile.currentIndexChanged.connect(self._on_profile_selected)
         self.ui.pushButton_reloadProfiles.clicked.connect(self.reload_profiles)
-        self.ui.pushButton_loadFromGitlab.clicked.connect(self.open_gitlab_dialog)
         self._init_setting_tab()
         self._init_bench_strip()
 
@@ -100,8 +124,7 @@ class MainWindow(GitlabTabMixin, MappingTableMixin, FlashMixin, LogPanelMixin, M
         hint = getattr(exc, "hint", "")
         if hint:
             text += f"\n\n{redact(hint)}"  # the detail is in the log and the debug bundle
-        title = "WFlash — rollback failed" if getattr(exc, "rollback_failed", False) else "WFlash error"
-        QMessageBox.critical(self, title, text)
+        QMessageBox.critical(self, "WFlash error", text)
 
     def _save_settings(self) -> None:
         try:
@@ -109,12 +132,88 @@ class MainWindow(GitlabTabMixin, MappingTableMixin, FlashMixin, LogPanelMixin, M
         except OSError as exc:
             log.warning("Cannot save settings: %s", exc)
 
-    def gitlab_busy(self) -> bool:
-        return self._workers.has_running(WORKER_PREFIX)
+    def gitlab_url(self) -> str:
+        profile_url = self.profile.gitlab.url if self.profile is not None else None
+        return self.settings.gitlab_url_for(self.settings.last_profile, profile_url)
 
     def gitlab_settings(self) -> AppSettings:
         """A copy for a worker, carrying the effective GitLab URL of the current profile."""
         return dataclasses.replace(self.settings, gitlab_url=self.gitlab_url())
+
+    def current_build(self):
+        """The build variant chosen in the FFI Choose… popup; the profile's first one by default."""
+        profile = self.profile
+        if profile is None or not profile.builds:
+            return None
+        name = self.settings.last_build.get(self.settings.last_profile, "")
+        try:
+            return profile.build(name) if name else profile.builds[0]
+        except ProfileError:
+            log.warning("Unknown build variant %r saved for %s; using %s", name, profile.name, profile.builds[0].name)
+            return profile.builds[0]
+
+    # -- parts ------------------------------------------------------------------------
+    def source_busy(self) -> bool:
+        """A part, the Checkout popup or the Choose… popup is talking to GitLab or git."""
+        return (any(part.busy() for part in self.parts.values()) or self._checkout_dialog.busy()
+                or self._source_dialog.busy())
+
+    def loaded_artifact_folders(self) -> list[Path]:
+        """Every part's loaded download-folder entries: a part's load never prunes them."""
+        return [folder for part in self.parts.values() for folder in part.loaded_folders()]
+
+    def _watch_parts(self) -> None:
+        """Their downloads and pipeline waits on the Flash bar while no flash runs (spec 4.4)."""
+        for part in self.parts.values():
+            part.progress.connect(self._on_part_progress)
+            part.busyChanged.connect(self._on_parts_busy_changed)
+
+    def retry_parts(self) -> None:
+        """The GitLab connection changed: let every part try its load again."""
+        for part in self.parts.values():
+            part.retry()
+            part.load_for_target()
+
+    def sync_parts_flashing(self) -> None:
+        """A part that was asked to load during a flash loads once the flash ends."""
+        flashing = self.flash_active()
+        if flashing != self._parts_flashing:
+            self._parts_flashing = flashing  # first: set_flashing may redraw, which comes back here
+            for part in self.parts.values():
+                part.set_flashing(flashing)
+
+    def open_checkout_for(self, part: PartController, path: Path) -> None:
+        self._checkout_part = part
+        self._checkout_dialog.prepare(path, part.full_project(), part.label)
+        self._checkout_dialog.open()  # window-modal: nothing else can start while it is open
+
+    def _on_checked_out(self) -> None:
+        part = self._checkout_part
+        if part is not None and not self._closing:
+            part.refresh_repo()
+
+    def _on_part_progress(self, percent, text: str) -> None:
+        if self._closing or self.flash_active():
+            return
+        self._side_progress = True
+        self.show_side_progress(percent, text)
+
+    def _on_checkout_activity(self, text: str) -> None:
+        if self._closing or self.flash_active():
+            return
+        if text:
+            self._side_progress = True
+            self.show_side_progress(None, text)
+        else:
+            self._on_parts_busy_changed()
+
+    def _on_parts_busy_changed(self) -> None:
+        if self._closing:
+            return
+        if self._side_progress and not self.source_busy() and not self.flash_active():
+            self._side_progress = False
+            self.clear_side_progress()
+        self._update_flash_controls()
 
     # -- Setting tab ------------------------------------------------------------------
     def _init_setting_tab(self) -> None:
@@ -284,10 +383,8 @@ class MainWindow(GitlabTabMixin, MappingTableMixin, FlashMixin, LogPanelMixin, M
     def _on_profile_selected(self, *_args) -> None:
         data = self.ui.comboBox_profile.currentData()
         self.profile = None
-        self.clear_mapping()
-        self.update_developer_panel()
         if data is None:
-            self._update_flash_controls()
+            self.configure_part_rows()  # no profile: no parts, empty tables
             return
         path = Path(data)
         self.ctx.profile_path = path  # before loading: a bundle after a ProfileError needs the broken file
@@ -296,50 +393,33 @@ class MainWindow(GitlabTabMixin, MappingTableMixin, FlashMixin, LogPanelMixin, M
         except ProfileError as exc:
             log.error("%s", exc)
             self.ctx.add_error(exc)
+            self.configure_part_rows()
             self.show_error(exc)
-            self._update_flash_controls()
             return
         self.profile = profile
         self.settings.last_profile = path.name
         self._save_settings()
-        self.rebuild_source_slots()
-        self.update_developer_panel()
         self._show_gitlab_connection()
+        self.configure_part_rows()
+        self._watch_parts()
         log.info("Profile loaded: %s (%s)", profile.name, path)
-        self._update_flash_controls()
-
-    # -- Load from GitLab -----------------------------------------------------------
-    def open_gitlab_dialog(self, *_args) -> None:
-        # Never while flashing: the button is disabled then, this is the second guard.
-        if self.flash_active() or self._closing or self.profile is None:
-            return
-        self._loading_source = None
-        self._gitlab_dialog.prepare()
-        self._gitlab_dialog.open()  # window-modal: Flash cannot be pressed while it is open
-
-    def open_gitlab_dialog_for(self, source_id: str) -> None:
-        if self.flash_active() or self._closing or self.profile is None:
-            return
-        self._loading_source = source_id
-        spec = self.profile.sources[source_id]
-        self._gitlab_dialog.prepare(spec.label, self.profile.job_filter_for(source_id))
-        self._gitlab_dialog.open()
 
     # -- theme ------------------------------------------------------------------------
     def apply_dark_mode(self, dark: bool) -> None:
         """Switch the theme now: application stylesheet plus the colours code paints itself."""
         apply_theme(QApplication.instance(), dark)
-        self.refresh_mapping_theme()
+        self.rebuild_part_rows()  # the changed-offset colour is painted by code
         self.refresh_log_theme()
         repolish(self.ui.pushButton_flash)
+        repolish(self.ui.pushButton_loadWinidea)
         repolish(self.ui.progressBar_flash)
-        self.render_summary()
         log.info("Theme: %s", "dark" if dark else "light")
 
     def changeEvent(self, event) -> None:
-        # Coming back to WFlash (from a terminal or an IDE): read the source repo again.
-        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
-            self.refresh_source_repo_on_activate()
+        # Coming back to WFlash (from a terminal or an IDE): local files may have gone, a
+        # repository may have moved. Never during a flash (part_rows_window_activated checks).
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and not self._closing:
+            self.part_rows_window_activated()
         super().changeEvent(event)
 
     # -- shutdown -------------------------------------------------------------------
@@ -352,7 +432,8 @@ class MainWindow(GitlabTabMixin, MappingTableMixin, FlashMixin, LogPanelMixin, M
                 "The flash is being programmed and cannot be interrupted. Quitting now could leave "
                 "the ECU with erased flash. Quit anyway?"
                 if self.flash_locked()
-                else "A flash is in progress. Cancel it (the previous workspace paths will be restored) and quit?"
+                else "A flash or Load to winIDEA is in progress. Cancel it and quit? winIDEA keeps the "
+                "file list WFlash wrote so far."
             )
             answer = QMessageBox.question(self, "WFlash", text)
             if answer != QMessageBox.StandardButton.Yes:
@@ -366,20 +447,21 @@ class MainWindow(GitlabTabMixin, MappingTableMixin, FlashMixin, LogPanelMixin, M
         # shortcut (Ctrl+E file dialog, F5, Tools…) may start anything while it runs.
         self.lock_menus()
         self._remember_window()
-        self.abort_parts()
-        self._gitlab_dialog.abort_for_close()
+        self._source_dialog.abort_for_close()
+        for part in self.parts.values():
+            part.abort()
         self._checkout_dialog.abort_for_close()
         flash_key = self._flash_key
         # The wait pumps events: lock the UI so no modal dialog (Preferences, file dialogs)
         # can open nested inside it and break the bound.
         self.centralWidget().setEnabled(False)
-        self.statusBar().showMessage("Closing — waiting for the flash to cancel and restore paths…")
+        self.statusBar().showMessage("Closing — waiting for the work in progress to stop…")
         self._workers.cancel_all()
         if not self._workers.wait_idle(CLOSE_TIMEOUT_S):
             keys = self._workers.abandon_running()
             log.critical(
                 "Workers still running after %.0f s: %s. If a flash was running, check the "
-                "winIDEA download/symbol paths before flashing again.",
+                "winIDEA download/symbol file list before flashing again.",
                 CLOSE_TIMEOUT_S,
                 keys,
             )
@@ -387,21 +469,18 @@ class MainWindow(GitlabTabMixin, MappingTableMixin, FlashMixin, LogPanelMixin, M
                 QMessageBox.warning(
                     self,
                     "WFlash — flash still running",
-                    "The flash did not stop in time. The winIDEA workspace may still point to "
-                    "the new files — check the download/symbol file list in winIDEA before "
-                    "flashing again.",
+                    "The flash did not stop in time. winIDEA may still be writing the file list or "
+                    "programming — check the download/symbol file list in winIDEA before flashing again.",
                 )
-        if self._gitlab_dialog.isVisible():
-            self._gitlab_dialog.reject()  # its workers were cancelled and waited for above
+        for dialog in (self._source_dialog, self._checkout_dialog):
+            if dialog.isVisible():
+                dialog.reject()  # their workers were cancelled and waited for above
         exc, self._flash_error_during_close = self._flash_error_during_close, None
         if exc is not None:
             # _on_flash_failed only stored it (no dialogs while closing); record it now.
             self.ctx.add_error(exc)
-            if getattr(exc, "rollback_failed", False):
-                log.critical("Rollback failed: the winIDEA workspace may still point to the new files")
-                self.show_error(exc)
-            elif isinstance(exc, CancelledError):
-                log.warning("Flash cancelled by closing; previous paths restored")
+            if isinstance(exc, CancelledError):
+                log.warning("Flash cancelled by closing; winIDEA keeps the file list WFlash wrote")
             else:
                 log.error("Flash error while closing: %s", exc)
         self._detach_log_panel()

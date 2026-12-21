@@ -53,11 +53,10 @@ def test_gui_stylesheet_files_use_their_own_tokens(dark, name):
     for selector in (
         "#pushButton_flash",
         '#pushButton_flash[state="flashing"]',
-        "#pushButton_loadFromGitlab",
         '#progressBar_flash[state="done"]',
-        "#label_rollbackWarning",
-        "#frame_sourceCard",
-        "#scrollArea_flashPanel",
+        "#label_flashBlocked",
+        "#label_step",
+        "#scrollArea_setting",
     ):
         assert selector in text
 

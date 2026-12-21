@@ -76,9 +76,6 @@ class AppSettings:
     verbose: bool = False
     verify_tls: bool = True
     dark_mode: bool = False
-    # Profile file name (e.g. "saf.yaml") -> CI project typed in Load from GitLab.
-    ci_project_overrides: dict[str, str] = field(default_factory=dict)
-    ci_job_name: str = ""
     # Profile file name -> the developer's source repo folder, and the last build chosen.
     source_repos: dict[str, str] = field(default_factory=dict)
     last_build: dict[str, str] = field(default_factory=dict)
@@ -86,12 +83,20 @@ class AppSettings:
     gitlab_urls: dict[str, str] = field(default_factory=dict)  # profile file -> URL typed in Setting
     part_repos: dict[str, str] = field(default_factory=dict)
     part_projects: dict[str, str] = field(default_factory=dict)  # only when it differs from the profile
-    part_modes: dict[str, str] = field(default_factory=dict)  # "commit" | "manual"
-    part_manual: dict[str, str] = field(default_factory=dict)  # JSON of the job chosen by hand
+    part_modes: dict[str, str] = field(default_factory=dict)  # "commit" | "manual" | "local" | "workspace" | ""
+    # JSON {"commit": sha, "ref": text, "files": {"program": {"path", "source"}, "symbol": {...}}};
+    # an old value shaped {role: {path, source}} is read by PartController, not migrated here.
+    part_manual: dict[str, str] = field(default_factory=dict)
+    # Part rows (2026-12-21). Keys "<profile file>#<role>", role = ffi | cal | bm | fbl | hps.
+    part_local: dict[str, str] = field(default_factory=dict)  # file path chosen on this PC
+    part_offsets: dict[str, str] = field(default_factory=dict)  # "0x1000", only when it differs from the profile
+    # "<profile file>#<workspace file>" -> JSON {"ffi": true, "sym:ffi": true, ...}
+    part_ticks: dict[str, str] = field(default_factory=dict)
+    # "<profile file>" -> JSON {"programs": [{"path", "ticked", "offset"}], "symbols": [{"path", "ticked"}]}
+    local_files: dict[str, str] = field(default_factory=dict)
     reset_target: bool = True
     run_after_reset: bool = False
     verify_samples: bool = False
-    advanced_debug: bool = False
     window_geometry: str = ""  # base64 of QWidget.saveGeometry()
     last_tab: int = 0
     # Bench power and JTAG through Switch Debugger (2026-11-11). Off unless the user turns it on.
@@ -116,13 +121,18 @@ class AppSettings:
     def migrate(self) -> None:
         """Bring settings of older versions forward; never overwrites a value already set."""
         old, new = RENAMED_PROFILES
-        for mapping in (self.source_repos, self.last_build, self.ci_project_overrides):
+        for mapping in (self.source_repos, self.last_build):
             if old in mapping and new not in mapping:
                 mapping[new] = mapping[old]
         if self.last_profile == old:
             self.last_profile = new
         for profile_file, repo in self.source_repos.items():
             self.part_repos.setdefault(f"{profile_file}#app", repo)
+        # The App part became the FFI part (2026-12-21).
+        for mapping in (self.part_repos, self.part_projects, self.part_modes, self.part_manual):
+            for key, value in list(mapping.items()):
+                if key.endswith("#app"):
+                    mapping.setdefault(key[: -len("#app")] + "#ffi", value)
 
     @classmethod
     def load(cls, path: Path | None = None) -> "AppSettings":

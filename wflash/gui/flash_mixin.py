@@ -1,23 +1,30 @@
-"""Flash mixin: winIDEA instance list, the Flash/Cancel button, step, progress, ETA/speed.
+"""Flash mixin: winIDEA instance list, Flash / Load to winIDEA, Cancel, step, progress, ETA/speed.
 
-The flash runs `FlashWorkflow` (core) in one worker named "flash". The workflow already
-guarantees the rollback (Approach A); this mixin only has to start it, honour Cancel, and
-show the outcome — including a failed rollback, which the user must never miss.
+Flash and Load to winIDEA both run `FlashWorkflow` (core) in one worker named "flash", so every
+lock that waits for a flash (Tools, the bench, closing the window) waits for a Load too. The
+workflow backs up winIDEA's lists, writes the table's list and reads it back; Flash then
+programs, Load stops there. Nothing is rolled back (user decision 2026-12-21): a failure leaves
+winIDEA with what WFlash wrote, and the error's hint (KEPT_HINT) says how to recover.
 
 One button does both jobs: "Flash" when idle, a red "Cancel" (dynamic property
-state="flashing", styled by the theme) while the worker runs.
+state="flashing", styled by the theme) while the worker runs, for a Flash and a Load alike.
 
-Host contract: `self.ui`, `self.adapter`, `self.profile`, `self.ctx`, `self._workers`,
-`self._closing`, `self.show_error()`, `self.statusBar()`, `self.mapping_rows()` and
-`self.mapping_complete()` (MappingTableMixin), `self.gitlab_busy()` (MainWindow).
+Host contract: `self.ui`, `self.adapter`, `self.profile`, `self.settings`, `self.ctx`,
+`self._workers`, `self._closing`, `self.show_error()`, `self.statusBar()`; from PartRowsMixin
+`self.parts`, `self.file_list()`, `self.rows_block_reason()`, `self.program_rows()`,
+`self.symbol_rows()`, `self.winidea_note()`, `self.rebuild_part_rows()`,
+`self.part_rows_instance_changed()`; from MainWindow `self.source_busy()`,
+`self.sync_parts_flashing()`.
 """
 from __future__ import annotations
 
-import dataclasses
 import time
+from pathlib import Path
 
+from wflash.core.backups import BackupStore
 from wflash.core.bench_switch import BenchSwitch, ecu_label
-from wflash.core.errors import BenchSwitchError, CancelledError, WinIDEAError
+from wflash.core.errors import BenchSwitchError, CancelledError, WFlashError, WinIDEAError
+from wflash.core.file_list import FileList
 from wflash.core.flash_history import append_flash
 from wflash.core.flash_workflow import FlashRequest, FlashWorkflow, Step
 from wflash.core.logging_setup import get_logger
@@ -29,6 +36,9 @@ from wflash.gui.workers import WorkerContext
 log = get_logger("ui.flash")
 
 STEP_PREFIX = "Step: "
+LOADED_TEXT = "Loaded into winIDEA"
+# History columns of each part (columns unchanged since the GitLab tab: "app" holds FFI).
+HISTORY_COLUMN = {"ffi": "app", "bm": "bm", "fbl": "fbl", "cal": "cal"}
 
 
 def safe_list_instances(adapter: WinIDEAAdapter) -> list[InstanceInfo]:
@@ -45,15 +55,15 @@ def instance_data(info: InstanceInfo) -> dict:
     return {"instance_id": info.instance_id, "workspace": info.workspace, "tcp_port": info.tcp_port}
 
 
-def program_bytes(rows) -> int:
-    """Size of the mapped program files: the (estimated) amount the download moves."""
+def program_bytes(files: FileList) -> int:
+    """Size of the enabled download rows: the (estimated) amount the download moves."""
     total = 0
-    for row in rows:
-        if row.kind == "program" and row.selected is not None:
+    for row in files.downloads:
+        if row.enabled:
             try:
-                total += row.selected.stat().st_size
+                total += Path(row.path).stat().st_size
             except OSError:
-                pass  # FlashWorkflow reports a missing file with its own MappingError
+                pass  # the read-back or the download reports it
     return total
 
 
@@ -67,6 +77,9 @@ class FlashMixin:
         self._estimator: ProgressEstimator | None = None
         self._flash_total_bytes = 0
         self._flash_button_state = ""
+        self._flash_program = True  # what the running worker does: Flash (True) or Load to winIDEA
+        self._step_text = ""
+        self._flash_record: dict | None = None
         self.ui.progressBar_flash.setRange(0, 100)
         self.ui.progressBar_flash.setValue(0)
         self._set_step("Idle")
@@ -74,6 +87,7 @@ class FlashMixin:
         self._set_bar_state("")
         self._set_flash_button(flashing=False)
         self.ui.pushButton_flash.clicked.connect(self._on_flash_button_clicked)
+        self.ui.pushButton_loadWinidea.clicked.connect(self.load_to_winidea)
         self.ui.pushButton_refreshInstances.clicked.connect(self.refresh_instances)
         self.ui.comboBox_instance.currentIndexChanged.connect(self._update_flash_controls)
         self.ui.checkBox_reset.toggled.connect(self._update_flash_controls)
@@ -81,16 +95,6 @@ class FlashMixin:
     # -- state ------------------------------------------------------------------------
     def flash_active(self) -> bool:
         return self._workers.is_running(self._flash_key)
-
-    # Hooks a developer panel (SourcePanelMixin) overrides; harmless defaults otherwise.
-    def source_busy(self) -> bool:
-        return False
-
-    def flash_block_reason(self) -> str:
-        return ""
-
-    def flash_request_extras(self) -> dict:
-        return {}
 
     def _flash_power_cycle(self):
         """Switch Debugger on: the power cycle the adapter uses instead of a reset (B1, 2026-11-12)."""
@@ -114,10 +118,19 @@ class FlashMixin:
         return data if isinstance(data, dict) else None
 
     def current_step(self) -> str:
-        return self.ui.label_step.text().removeprefix(STEP_PREFIX)
+        """The step itself, without the " · not loaded into winIDEA yet" note."""
+        return self._step_text
 
     def _set_step(self, text: str) -> None:
-        self.ui.label_step.setText(STEP_PREFIX + text)
+        self._step_text = text
+        self._show_step()
+
+    def _show_step(self) -> None:
+        """While nothing runs, the Step line says when the table is not what winIDEA holds (spec 3.1)."""
+        note = ""
+        if not self.flash_active() and not self._closing and getattr(self, "_side_saved", None) is None:
+            note = self.winidea_note()
+        self.ui.label_step.setText(STEP_PREFIX + self._step_text + note)
 
     def _set_bar_state(self, state: str) -> None:
         bar = self.ui.progressBar_flash
@@ -135,48 +148,48 @@ class FlashMixin:
         button.setProperty("state", state)
         repolish(button)
 
-    def _update_flash_controls(self, *_args) -> None:
-        flashing = self.flash_active()
-        can_flash = (
-            not flashing
+    def _can_write(self) -> bool:
+        """Flash and Load to winIDEA may start: nothing else talks to winIDEA, GitLab or git."""
+        return (
+            not self.flash_active()
             and not self._closing
-            and not self.gitlab_busy()
             and not self._workers.is_running(self._instances_key)  # the real adapter may not be thread-safe
             and self.profile is not None
-            and self.mapping_complete()
             and self.selected_instance() is not None
             and not self.source_busy()
-            and not self._workers.has_running("tools-")  # Check winIDEA cores uses the adapter
-            and not self.flash_block_reason()
+            and not self._workers.has_running("tools-")  # Check winIDEA cores, Restore… use the adapter
+            and not self.rows_block_reason()
         )
+
+    def _update_flash_controls(self, *_args) -> None:
+        """Enable what may run now. Never redraws the tables (rebuild_part_rows calls this)."""
+        flashing = self.flash_active()
+        can_write = self._can_write()
         self._set_flash_button(flashing)
-        # While flashing the same button cancels; after one cancel it waits for the rollback.
+        # While working the Flash button cancels, for a Load too; after one cancel it waits.
         self.ui.pushButton_flash.setEnabled(
-            can_flash or (flashing and not self._flash_cancel_requested and not self._flash_locked)
+            can_write or (flashing and not self._flash_cancel_requested and not self._flash_locked)
         )
+        self.ui.pushButton_loadWinidea.setEnabled(can_write)
         for widget in (
             self.ui.groupBox_profile,
             self.ui.groupBox_gitlab,
             self.ui.tableWidget_programFiles,
             self.ui.tableWidget_symbolFiles,
             self.ui.comboBox_instance,
-            self.ui.pushButton_refreshInstances,
             self.ui.checkBox_reset,
             self.ui.checkBox_verifyFlash,
             self.ui.pushButton_exportBundle,
-            self.ui.checkBox_advancedDebug,
             self.ui.action_exportBundle,
             self.ui.action_testGitlab,
             self.ui.action_checkCores,
-            self.ui.action_refreshInstances,
+            self.ui.action_restoreFiles,
         ):
             widget.setEnabled(not flashing)
-        sync = getattr(self, "sync_parts_flashing", None)
-        if sync is not None:
-            sync()
-        self.ui.pushButton_loadFromGitlab.setEnabled(not flashing and self.profile is not None)
-        for button in self.source_load_buttons():
-            button.setEnabled(not flashing)
+        # A refresh replaces the adapter's instances: never while Restore, Check cores or the ticks use it.
+        for widget in (self.ui.pushButton_refreshInstances, self.ui.action_refreshInstances):
+            widget.setEnabled(not flashing and not self.tools_busy())
+        self.sync_parts_flashing()
         self.ui.checkBox_run.setEnabled(not flashing and self.ui.checkBox_reset.isChecked())
         # Switch Debugger: never while a flash runs (power off during programming empties the flash).
         bench_on = self.ui.checkBox_benchEnabled.isChecked()
@@ -187,6 +200,7 @@ class FlashMixin:
             action.setEnabled(bench_on and not flashing)
         for button in (self.ui.pushButton_benchPowerCycle, self.ui.toolButton_benchJtag):
             button.setEnabled(bench_on and not flashing)
+        self._show_step()
         if self._closing:
             self.lock_menus()  # a worker finishing during the close wait must not re-enable them
 
@@ -218,11 +232,12 @@ class FlashMixin:
         bar.setRange(low, high if high > low else 100)
         bar.setValue(value)
         self._set_bar_state(state)
-        self._set_step(step)
+        self._set_step(step)  # after _side_saved went: the note comes back
 
     # -- instances --------------------------------------------------------------------
     def refresh_instances(self, *_args) -> None:
-        if self._workers.is_running(self._instances_key) or self.flash_active() or self._closing:
+        if (self._workers.is_running(self._instances_key) or self.flash_active() or self._closing
+                or self.tools_busy()):  # Restore, Check cores and the ticks use the adapter
             return
         adapter = self.adapter
 
@@ -256,6 +271,8 @@ class FlashMixin:
             log.info("Found %d winIDEA instance(s)", len(instances))
         else:
             log.warning("No running winIDEA instance found. Open winIDEA with the SAF85xx workspace and click Refresh.")
+        # The combo was filled with its signals blocked: the rows learn of the instance here.
+        self.part_rows_instance_changed()
         self._update_flash_controls()
 
     def _on_instances_finished(self, _key: str) -> None:
@@ -276,29 +293,40 @@ class FlashMixin:
             self.start_flash()
 
     def start_flash(self, *_args) -> None:
-        if (
-            self.flash_active()
-            or self._closing
-            or self._workers.is_running(self._instances_key)
-            or not self.ui.pushButton_flash.isEnabled()
-        ):
+        self._start_write(True)
+
+    def load_to_winidea(self, *_args) -> None:
+        """Write the table's list into winIDEA and stop: nothing is programmed (spec 4.2)."""
+        self._start_write(False)
+
+    def _start_write(self, program: bool) -> None:
+        """Flash (program=True) or Load to winIDEA, both under the worker key "flash"."""
+        if not self._can_write():
             return
         instance = self.selected_instance()
         if instance is None:
             self.show_error(WinIDEAError("No winIDEA instance selected"))
             return
+        try:
+            files = self.file_list()
+        except WFlashError as exc:  # rows_block_reason() said yes, the files said no: show why
+            log.error("%s", exc)
+            self.show_error(exc)
+            return
         request = FlashRequest(
             instance_id=instance["instance_id"],
-            # Copies: the worker must not share mutable rows with the table.
-            mapping=[dataclasses.replace(row) for row in self.mapping_rows()],
-            reset=self.ui.checkBox_reset.isChecked(),
-            run=self.ui.checkBox_reset.isChecked() and self.ui.checkBox_run.isChecked(),
+            files=files,
+            symbol_app=self.profile.symbol_app,
+            program=program,
+            backups=BackupStore(self.settings.resolved_cache_dir() / "winidea_backups"),
+            reset=program and self.ui.checkBox_reset.isChecked(),
+            run=program and self.ui.checkBox_reset.isChecked() and self.ui.checkBox_run.isChecked(),
             timeout_s=self.profile.timeouts.download_s,
-            verify=self.ui.checkBox_verifyFlash.isChecked(),
-            power_cycle=self._flash_power_cycle(),
-            **self.flash_request_extras(),
+            verify=program and self.ui.checkBox_verifyFlash.isChecked(),
+            power_cycle=self._flash_power_cycle() if program else None,
         )
         adapter, debug_ctx = self.adapter, self.ctx
+        debug_ctx.source = self._bundle_sources()  # GUI thread, before the worker starts
 
         def job(wctx: WorkerContext) -> None:
             def on_step(step: Step) -> None:
@@ -306,19 +334,21 @@ class FlashMixin:
 
             FlashWorkflow(adapter, debug_ctx, on_step=on_step, on_progress=wctx.progress).run(request, wctx.cancel)
 
+        self._flash_program = program
         self._flash_cancel_requested = False
         self._flash_locked = False
         self._side_saved = None  # the flash owns the bar now
-        self._flash_record = self._history_row(request, instance)
-        self._flash_total_bytes = program_bytes(request.mapping)
+        self._flash_record = self._history_row(request, instance) if program else None
+        self._flash_total_bytes = program_bytes(files)
         self._estimator = ProgressEstimator(time.monotonic())
-        self.ui.label_rollbackWarning.setVisible(False)
         self._set_step("Starting")
-        self.ui.label_flashStats.setText(CALCULATING_TEXT)
+        self.ui.label_flashStats.setText(CALCULATING_TEXT if program else IDLE_TEXT)
         self.ui.progressBar_flash.setRange(0, 100)
         self.ui.progressBar_flash.setValue(0)
         self._set_bar_state("")
-        log.info("Flash requested on %s (%d file(s))", instance["instance_id"], len(request.mapping))
+        log.info("%s requested on %s (%d download row(s), %d symbol file(s))",
+                 "Flash" if program else "Load to winIDEA", instance["instance_id"],
+                 len(files.downloads), len(files.symbols))
         self._flash_key = self._workers.start(
             "flash",
             job,
@@ -328,14 +358,27 @@ class FlashMixin:
             on_progress=self._on_flash_progress,
             on_step=self._on_flash_step,
         )
-        self._update_flash_controls()
+        self.rebuild_part_rows()  # locks the rows; also updates the buttons
+
+    def _bundle_sources(self) -> dict:
+        """What the debug bundle's source.json shows: every part's loaded artifacts and every row's file."""
+        sources: dict = {}
+        for role, part in self.parts.items():
+            for kind, (folder, source) in part.loaded.items():
+                sources[f"{role}:{kind}"] = {**source.to_dict(), "folder": str(folder)}
+        sources["rows"] = [
+            {"key": row.key, "label": row.label, "path": str(row.path), "ticked": row.ticked,
+             **({"offset": f"0x{row.offset:X}"} if row.offset is not None else {})}
+            for row in [*self.program_rows(), *self.symbol_rows()] if row.path is not None
+        ]
+        return sources
 
     def cancel_flash(self, *_args) -> None:
         if not self.flash_active() or self._flash_cancel_requested or self._flash_locked:
             return
         # Guard first (threading rule 4), then the token the workflow checks inside download().
         self._flash_cancel_requested = True
-        log.warning("Flash cancel requested; the workspace paths will be restored")
+        log.warning("Cancel requested; winIDEA keeps the file list WFlash wrote so far")
         self._set_step("Cancelling")
         self._workers.cancel(self._flash_key)
         self._update_flash_controls()
@@ -356,8 +399,8 @@ class FlashMixin:
                 self._flash_locked = True
                 log.info("Programming started; Cancel is locked until it finishes")
                 self._update_flash_controls()
-        if self._flash_cancel_requested and text != Step.ROLLBACK.value:
-            return  # keep "Cancelling" visible until the workflow reports the rollback
+        if self._flash_cancel_requested:
+            return  # keep "Cancelling" visible until the worker ends
         self._set_step(text)
 
     def _on_flash_progress(self, percent, message: str) -> None:
@@ -378,11 +421,17 @@ class FlashMixin:
         if self._closing:
             return
         if self._flash_cancel_requested:
-            log.warning("The flash completed before the cancel took effect")
-        self._set_step(Step.DONE.value)
+            log.warning("The work completed before the cancel took effect")
         self.ui.progressBar_flash.setRange(0, 100)
         self.ui.progressBar_flash.setValue(100)
         self._set_bar_state("done")
+        if not self._flash_program:
+            # Ruling R8: a Load does not flash, so no history row and no "flash done" notification.
+            log.info("%s: nothing was programmed", LOADED_TEXT)
+            self._set_step(LOADED_TEXT)
+            self.statusBar().showMessage(LOADED_TEXT, 10000)
+            return
+        self._set_step(Step.DONE.value)
         if self._estimator is not None:
             self.ui.label_flashStats.setText(self._estimator.done_text(time.monotonic()))
         log.info("Flash completed successfully")
@@ -392,30 +441,27 @@ class FlashMixin:
 
     def _on_flash_failed(self, _key: str, exc: BaseException) -> None:
         if self._closing:
-            # No dialogs while closing; closeEvent reports a failed rollback after the wait.
+            # No dialogs while closing; closeEvent records it after the wait.
             self._flash_error_during_close = exc
             return
-        rollback_failed = getattr(exc, "rollback_failed", False)
         self.ctx.add_error(exc)  # the workflow has returned; nothing else writes ctx now
         self.ui.progressBar_flash.setRange(0, 100)
         now = time.monotonic()
         cancelled = isinstance(exc, CancelledError)
         self._set_bar_state("cancelled" if cancelled else "failed")
-        if self._estimator is not None:
+        if self._estimator is not None and self._flash_program:
             text = self._estimator.cancelled_text(now) if cancelled else self._estimator.failed_text(now)
             self.ui.label_flashStats.setText(text)
-        if rollback_failed:
-            self.ui.label_rollbackWarning.setVisible(True)
-            log.critical("Rollback failed: the winIDEA workspace may still point to the new files")
-        self._finish_history("Cancelled" if cancelled else "Failed", "" if cancelled else str(exc))
-        self._notify("Flash cancelled" if cancelled else f"Flash failed: {exc}")
+        what = "Flash" if self._flash_program else "Load to winIDEA"
+        if self._flash_program:
+            self._finish_history("Cancelled" if cancelled else "Failed", "" if cancelled else str(exc))
+            self._notify("Flash cancelled" if cancelled else f"Flash failed: {exc}")
         if cancelled:
+            log.warning("%s cancelled; winIDEA keeps the file list WFlash wrote so far", what)
             self._set_step("Cancelled")
-            if not rollback_failed:
-                return
-        else:
-            self._set_step("Failed")
-        self.show_error(exc)
+            return
+        self._set_step("Failed")
+        self.show_error(exc)  # message + hint; the hint says what winIDEA now holds (KEPT_HINT)
 
     def _on_flash_finished(self, key: str) -> None:
         if key == self._flash_key:
@@ -424,14 +470,17 @@ class FlashMixin:
         if self._closing:
             return
         stats = getattr(self.adapter, "program_stats", {}) or {}
-        if stats.get("power_cycles") and hasattr(self, "bench_note_power"):
+        if self._flash_program and stats.get("power_cycles") and hasattr(self, "bench_note_power"):
             self.bench_note_power("on")  # the flash power-cycled the ECU; a power cycle ends with power on
-        self._update_flash_controls()
-
+        self.rebuild_part_rows()  # unlocks the rows, redraws the note; also updates the buttons
 
     # -- flash history (spec 4.10) ------------------------------------------------------
     def _history_row(self, request, instance: dict) -> dict:
-        """What is known when Flash is pressed; the result is added when it ends."""
+        """What is known when Flash is pressed; the result is added when it ends.
+
+        Each ticked part: "<label>: <source> <commit8 or file name>" in its column; local rows
+        and HPS have no column.
+        """
         from datetime import datetime
 
         row = {
@@ -439,22 +488,16 @@ class FlashMixin:
             "profile": self.profile.name if self.profile else "",
             "winidea": self.ui.comboBox_instance.currentText() or instance.get("instance_id", ""),
             "verify": "on" if request.verify else "off",
-            "advanced_debug": "on" if getattr(request, "advanced", False) else "off",
-            "cal": getattr(request, "cal_file", "") or "",
         }
-        parts = getattr(self, "parts", {})
-        for name, part in parts.items():
-            if name != "app" and not getattr(request, "advanced", False):
+        for part_row in self.program_rows():
+            column = HISTORY_COLUMN.get(part_row.key)
+            if column is None or not part_row.ticked:
                 continue
-            source = next((src for _p, src in part.loaded.values()), None)
-            if source is None:
-                continue
-            ref = source.detail.split(" · ")[1] if source.detail.count(" · ") >= 1 else ""
-            first = self.ui.comboBox_appBuild.currentText() if name == "app" else source.job_name
-            row[name] = " · ".join(v for v in (first, ref, source.commit[:8]) if v)
-            row[f"{name}_mode"] = "From commit" if part.mode == "commit" else "Manual"
-        if not parts and getattr(self, "firmware_source", None) is not None:
-            row["app"] = self.firmware_source.title
+            source = self._source_text(part_row)
+            what = part_row.commit[:8] or (part_row.path.name if part_row.path is not None else "")
+            row[column] = f"{part_row.label}: {source} {what}".strip()
+            if column != "cal":
+                row[f"{column}_mode"] = source
         return row
 
     def _notify(self, text: str) -> None:

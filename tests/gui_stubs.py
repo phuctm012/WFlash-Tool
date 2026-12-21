@@ -6,6 +6,7 @@ streaming download run unchanged — only the network is fake.
 """
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import threading
@@ -23,7 +24,6 @@ from wflash.core.debug_bundle import DebugContext
 from wflash.core.firmware_source import FirmwareSource
 from wflash.core.gitlab_client import GitLabClient
 from wflash.core.settings import AppSettings
-from wflash.gui import gitlab_dialog
 from wflash.gui.ui_main_window import Ui_MainWindow
 from wflash.gui.workers import WorkerRegistry
 
@@ -56,17 +56,16 @@ SOURCE = FirmwareSource(
 def patch_keyring(monkeypatch, store: dict | None = None) -> dict:
     """Keep the GUI away from the real system keyring; returns the fake store (keyed by URL).
 
-    The token is read by the Load from GitLab popup and the client factory, and written by
-    the Setting tab of the main window.
+    The token is read by the client factory and the Setting tab of the main window, and
+    written by the Setting tab.
     """
-    from wflash.gui import main_window, menu_actions  # noqa: F401  (imported for patching)
+    from wflash.gui import main_window
 
     store = {} if store is None else store
 
     def get(url):
         return store.get(url) or store.get(url.rstrip("/"))
 
-    monkeypatch.setattr(gitlab_dialog, "get_token", get)
     monkeypatch.setattr(main_window, "get_token", get)
     monkeypatch.setattr(main_window, "set_token", lambda url, token: store.__setitem__(url, token))
     return store
@@ -91,6 +90,12 @@ def make_artifact_tree(root: Path, files: dict[str, bytes] = ARTIFACT_FILES) -> 
     return root
 
 
+PROFILE_FILE = "saf.yaml"  # what write_profiles names the example profile
+FFI_FILE = "RAD_SUZ05_FFI.s3"
+CAL_FILE = "RAD_SUZ05_CAL_T008_X.sre"
+PARTS_TICKS = {"ffi": True, "sym:ffi": True, "cal": True}
+
+
 def write_profiles(folder: Path, download_s: int | None = None) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     text = EXAMPLE_PROFILE.read_text(encoding="utf-8")
@@ -98,6 +103,39 @@ def write_profiles(folder: Path, download_s: int | None = None) -> Path:
         text = text.replace("download_s: 600", f"download_s: {download_s}")
     (folder / "saf.yaml").write_text(text, encoding="utf-8")
     return folder
+
+
+def parts_workspace(tmp: Path) -> Path:
+    """A winIDEA workspace file with the CAL file next to it (the CAL part's default source)."""
+    workspace = tmp / "ws" / "SAF85xx.xjrf"
+    workspace.parent.mkdir(parents=True, exist_ok=True)
+    workspace.write_text("<xml/>", encoding="utf-8")
+    (workspace.parent / CAL_FILE).write_bytes(b"S0CAL")
+    return workspace
+
+
+def parts_settings(tmp: Path, workspace: Path, download_s: int | None = None) -> AppSettings:
+    """Settings of the example profile: FFI from a local file, CAL next to the workspace, both
+    ticked for that workspace (so no first-ticks read of winIDEA runs)."""
+    profiles = write_profiles(tmp / "profiles", download_s)
+    ffi = tmp / "local" / FFI_FILE
+    ffi.parent.mkdir(parents=True, exist_ok=True)
+    ffi.write_bytes(b"S0FFI")
+    settings = AppSettings(gitlab_url=GITLAB_URL, profiles_dir=str(profiles), cache_dir=str(tmp / "cache"))
+    settings.last_profile = PROFILE_FILE
+    settings.part_modes[f"{PROFILE_FILE}#ffi"] = "local"
+    settings.part_local[f"{PROFILE_FILE}#ffi"] = str(ffi)
+    settings.part_ticks[f"{PROFILE_FILE}#{workspace}"] = json.dumps(PARTS_TICKS)
+    return settings
+
+
+def winidea_file_list(adapter, symbol_app: str = "App_M7"):
+    """The FileList the fake winIDEA holds now (to compare with MainWindow.file_list())."""
+    from wflash.core.winidea_adapter import DOWNLOADS, symbols_of
+    from wflash.core.winidea_files import file_list_of
+
+    return file_list_of({"downloads": adapter.lists[DOWNLOADS], "symbols": adapter.lists[symbols_of(symbol_app)],
+                         "symbol_app": symbol_app})
 
 
 class _SlowRaw(io.BytesIO):
@@ -121,6 +159,9 @@ DEV_FFI_JOB, DEV_ELF_JOB = 31, 32
 BM_PROJECT_ID, FBL_PROJECT_ID = 43, 44
 BM_JOB, FBL_JOB = 41, 42
 BM_BIN, FBL_BIN = "FBL_M7_LIP_RfeClock_Image.bin", "Radar_SUZ05_Gen7_FBL.bin"
+# HPS part (spec 2026-12-21): its own project, job build_release for every build variant.
+HPS_PROJECT_ID, HPS_JOB = 45, 46
+HPS_BIN, HPS_ELF = "Radar_Platform_Gen7_Hps_SUZ05.cara", "Radar_Platform_Gen7_Hps.elf"
 
 
 def zip_of(files: dict[str, bytes]) -> bytes:
@@ -129,6 +170,10 @@ def zip_of(files: dict[str, bytes]) -> bytes:
         for name, data in files.items():
             zf.writestr(name, data)
     return buf.getvalue()
+
+
+FAKE_COMMIT_SHA = "0123456789abcdef0123456789abcdef01234567"  # the one commit the fake session knows
+FAKE_COMMIT_TITLE = "Fix the watchdog"
 
 
 class FakeGitLabSession:
@@ -172,10 +217,13 @@ class FakeGitLabSession:
             return self._response(200, {"id": BM_PROJECT_ID})
         if path.startswith("/projects/") and path.endswith("/SUZ05_FBL_Flash_Boot_Loader-Impl"):
             return self._response(200, {"id": FBL_PROJECT_ID})
+        if path.startswith("/projects/") and path.endswith("/SUZ05_HPS_Production_Security-Impl"):
+            return self._response(200, {"id": HPS_PROJECT_ID})
         for pid, job_id, name, files in (
             (BM_PROJECT_ID, BM_JOB, "build",
              {f"out/bin/{BM_BIN}": b"B", "out/bin/Radar_SUZ05_Gen7_BM.elf": b"E"}),
             (FBL_PROJECT_ID, FBL_JOB, "build", {f"out/bin/{FBL_BIN}": b"F", "out/bin/Radar_SUZ05_Gen7_FBL.elf": b"E"}),
+            (HPS_PROJECT_ID, HPS_JOB, "build_release", {f"out/bin/{HPS_BIN}": b"H", f"out/bin/{HPS_ELF}": b"E"}),
         ):
             if path == f"/projects/{pid}/pipelines" and "sha" in (params or {}):
                 return self._response(200, [{"id": pid * 10, "ref": "development", "status": "success",
@@ -186,6 +234,16 @@ class FakeGitLabSession:
                                              "finished_at": "2026-11-09T10:05:00Z", "artifacts": [{"file_type": "archive"}]}])
             if path == f"/projects/{pid}/jobs/{job_id}/artifacts":
                 return self._stream(url, zip_of(files))
+        full = FAKE_COMMIT_SHA
+        if path == f"/projects/{PROJECT_ID}/repository/commits/{full}/refs" or (
+            path.startswith(f"/projects/{PROJECT_ID}/repository/commits/") and path.endswith("/refs")
+            and full.startswith(path.split("/")[-2])
+        ):
+            return self._response(200, [{"type": "branch", "name": "main"}, {"type": "branch", "name": "development"}])
+        prefix = f"/projects/{PROJECT_ID}/repository/commits/"
+        if path.startswith(prefix) and "/" not in path[len(prefix):] and len(path) - len(prefix) >= 7 \
+                and full.startswith(path[len(prefix):]):
+            return self._response(200, {"id": full, "short_id": full[:8], "title": FAKE_COMMIT_TITLE})
         if path == f"/projects/{PROJECT_ID}/repository/branches":
             return self._response(200, [{"name": "main"}])
         if path == f"/projects/{PROJECT_ID}/repository/tags":
@@ -259,7 +317,7 @@ class SessionClientFactory:
 class HostWindow(QMainWindow):
     """Minimal stand-in for MainWindow's shared state, to test one mixin at a time.
 
-    Provides exactly the host contract the mixins and GitlabDialog document: ui, settings,
+    Provides exactly the host contract the mixins and the popups document: ui, settings,
     adapter, ctx, profile, log_file, _workers, _closing, _client_factory, show_error(),
     _save_settings(), plus no-op versions of the cross-mixin hooks a part under test may call.
     """
@@ -280,9 +338,11 @@ class HostWindow(QMainWindow):
         self._pool = QThreadPool(self)
         self._workers = WorkerRegistry(self._pool, self)
         self.errors_shown: list[BaseException] = []
-        self.firmware_loaded: list[tuple[Path, FirmwareSource]] = []
         self.flash_control_updates = 0
         self.settings_saved = 0
+        self.flashing = False  # what flash_active() answers
+        self.notified: list[str] = []
+        self.checkouts: list[tuple[object, Path]] = []
 
     def show_error(self, exc: BaseException) -> None:
         self.errors_shown.append(exc)
@@ -294,15 +354,37 @@ class HostWindow(QMainWindow):
     def _update_flash_controls(self) -> None:
         self.flash_control_updates += 1
 
-
-    def on_firmware_ready(self, path: Path, source: FirmwareSource) -> None:
-        self.firmware_loaded.append((path, source))
-
     def flash_active(self) -> bool:
-        return False
+        return self.flashing
 
-    def gitlab_busy(self) -> bool:
-        return False
+    # Host of PartController (MainWindow provides the same from Task 13 on).
+    def loaded_artifact_folders(self) -> list[Path]:
+        return [folder for part in getattr(self, "parts", {}).values() for folder in part.loaded_folders()]
+
+    def current_build(self):
+        profile = self.profile
+        if profile is None or not profile.builds:
+            return None
+        name = self.settings.last_build.get(self.settings.last_profile, "")
+        return profile.build(name) if name else profile.builds[0]
+
+    def gitlab_url(self) -> str:
+        profile_url = self.profile.gitlab.url if self.profile is not None else None
+        return self.settings.gitlab_url_for(self.settings.last_profile, profile_url)
+
+    def gitlab_settings(self) -> AppSettings:
+        return dataclasses.replace(self.settings, gitlab_url=self.gitlab_url())
+
+    def notify(self, text: str) -> None:
+        self.notified.append(text)
+
+    def open_checkout_for(self, part, path: Path) -> None:
+        self.checkouts.append((part, path))
+
+    # FlashMixin provides the same in MainWindow: the instance combo's currentData().
+    def selected_instance(self) -> dict | None:
+        data = self.ui.comboBox_instance.currentData()
+        return data if isinstance(data, dict) else None
 
     def closeEvent(self, event) -> None:
         self._closing = True

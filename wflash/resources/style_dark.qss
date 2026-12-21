@@ -31,10 +31,8 @@ QPushButton:disabled {
     border-color: #2e383b;
 }
 
-/* Primary actions: the big Flash button and the main button of each dialog tab. */
-QPushButton#pushButton_flash,
-QPushButton#pushButton_downloadSelected,
-QPushButton#pushButton_fetchLatest {
+/* Primary action: the big Flash button. */
+QPushButton#pushButton_flash {
     background-color: #138277;
     color: #ffffff;
     font-weight: 600;
@@ -45,14 +43,10 @@ QPushButton#pushButton_flash {
     border-radius: 8px;
     padding: 0px;
 }
-QPushButton#pushButton_flash:hover,
-QPushButton#pushButton_downloadSelected:hover,
-QPushButton#pushButton_fetchLatest:hover {
+QPushButton#pushButton_flash:hover {
     background-color: #1a988b;
 }
-QPushButton#pushButton_flash:disabled,
-QPushButton#pushButton_downloadSelected:disabled,
-QPushButton#pushButton_fetchLatest:disabled {
+QPushButton#pushButton_flash:disabled {
     background-color: #262e31;
     color: #6b7a7c;
 }
@@ -65,15 +59,6 @@ QPushButton#pushButton_flash[state="flashing"]:hover {
     background-color: #d65c55;
 }
 
-QPushButton#pushButton_loadFromGitlab {
-    border: 1px solid #2bb3a3;
-    color: #6fd3c6;
-    font-weight: 600;
-}
-QPushButton#pushButton_loadFromGitlab:disabled {
-    border-color: #2e383b;
-    color: #6b7a7c;
-}
 
 QTabWidget::pane {
     border: 1px solid #3a464a;
@@ -185,44 +170,19 @@ QGroupBox::title {
     color: #6fd3c6;
     font-weight: 600;
 }
-QFrame#frame_firmwareSummary {
-    background-color: #22383a;
-    border: none;
-    border-radius: 8px;
-}
-QLabel#label_summaryHeader {
-    color: #6fd3c6;
-    font-weight: 600;
-}
-QGroupBox#groupBox_connection {
-    background-color: #262e31;
-}
 
 QCheckBox {
     spacing: 6px;
 }
 
-/* Main window: Flash and Setting tabs, source card, hints, rollback banner. */
-QFrame#frame_sourceCard {
-    background-color: #22383a;
-    border: 1px solid #3a464a;
-    border-left: 3px solid #2bb3a3;
-    border-radius: 6px;
-}
-QLabel#label_sourceTitle {
-    font-weight: 600;
-    color: #6fd3c6;
-}
-QLabel#label_sourceDetail, QLabel#label_sourceCache,
-QLabel#label_mappingHint, QLabel#label_connectionHint, QLabel#label_ciProjectSource,
-QLabel#label_repoFlashHint, QLabel#label_repoAutoHint, QLabel#label_verifyHint,
+/* Main window: Flash and Setting tabs, source card, hints, blocked banner. */
 QLabel#label_flashStats {
     color: #9aaaa8;
 }
 QLabel#label_step {
     font-weight: 600;
 }
-QLabel#label_rollbackWarning, QLabel#label_commitWarning, QLabel#label_flashBlocked {
+QLabel#label_flashBlocked {
     background-color: #3a2324;
     border: 1px solid #7a3a37;
     border-radius: 6px;
@@ -230,8 +190,7 @@ QLabel#label_rollbackWarning, QLabel#label_commitWarning, QLabel#label_flashBloc
     font-weight: 600;
     padding: 6px 8px;
 }
-QLabel#label_error, QLabel#label_checkoutError,
-QLabel#label_downloadStatus[state="error"] {
+QLabel#label_checkoutError, QLabel#label_sourceError {
     color: #ef7b74;
 }
 
@@ -245,18 +204,11 @@ QStatusBar QLabel {
     padding: 0 8px;
 }
 
-QFrame#frame_application, QFrame#frame_advancedDebug {
-    background-color: #22383a;
-    border: none;
-    border-radius: 8px;
-}
-QLabel#label_applicationHeader, QCheckBox#checkBox_advancedDebug, QLabel#label_programFiles, QLabel#label_symbolFiles {
+QLabel#label_programFiles, QLabel#label_symbolFiles {
     color: #6fd3c6;
     font-weight: 600;
 }
-QScrollArea#scrollArea_setting, QWidget#scrollAreaWidgetContents_setting,
-QScrollArea#scrollArea_flashPanel, QWidget#scrollAreaWidgetContents_flashPanel,
-QScrollArea#scrollArea_gitlab, QWidget#scrollAreaWidgetContents_gitlab {
+QScrollArea#scrollArea_setting, QWidget#scrollAreaWidgetContents_setting {
     background: transparent;
 }
 

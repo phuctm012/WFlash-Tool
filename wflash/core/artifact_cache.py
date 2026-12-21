@@ -220,11 +220,21 @@ class NamedArtifactCache:
         return final
 
     def entries(self) -> list[Path]:
-        return [marker.parent for marker in self.root.rglob(MARKER)] if self.root.is_dir() else []
+        """Complete entries; a `<entry>.tmp` is another thread's store still in progress."""
+        if not self.root.is_dir():
+            return []
+        return [marker.parent for marker in self.root.rglob(MARKER) if not marker.parent.name.endswith(".tmp")]
+
+    @staticmethod
+    def _used(entry: Path) -> float:
+        try:
+            return (entry / MARKER).stat().st_mtime
+        except FileNotFoundError:  # renamed or pruned by another thread since it was listed
+            return 0.0
 
     def prune(self, keep: Iterable[PurePath] = ()) -> None:
         kept = {self.root / rel for rel in keep}
-        ordered = sorted(self.entries(), key=lambda d: (d / MARKER).stat().st_mtime, reverse=True)
+        ordered = sorted(self.entries(), key=self._used, reverse=True)
         for old in ordered[self.max_entries:]:
             if old not in kept:
                 log.info("Pruning cached artifact %s", old)

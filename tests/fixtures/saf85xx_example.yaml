@@ -1,19 +1,13 @@
-# Ví dụ profile SAF85xx. Tên entry/Application phải trùng với workspace winIDEA
-# (lấy từ kết quả spike 02_dump_options).
-# Pattern matching: case-insensitive, * khớp qua folder, **/ ở đầu cũng khớp file ở gốc,
-# ** ở giữa không đặc biệt (chỉ là *).
+# Ví dụ profile SAF85xx cho test GUI: hai part, FFI (kèm ELF của App) và CAL, không có builds.
+# Thứ tự trong parts là thứ tự bảng Program Files. CAL được tìm cạnh file .xjrf của workspace.
 name: SAF85xx_Radar
 gitlab:
   project: group/saf85xx-sw     # path hoặc id project
-  job_filter: "build_*"         # glob tên job hiển thị
-programs:                       # entry download có sẵn trong workspace (trỏ tới Winbond ext flash)
-  - winidea_entry: "App"
-    pattern: "**/*App*.s3"
-applications:                   # file symbol cho từng Application/core
-  - winidea_app: "CM7_0"
-    pattern: "**/*cm7_0*.elf"
-  - winidea_app: "CM7_1"
-    pattern: "**/*cm7_1*.elf"
+symbol_app: App_M7
+parts:
+  - {role: ffi, project: group/saf85xx-sw, job: create_ffi_stingray_3p5mb_no_HTSM, program: "**/RAD_SUZ05_FFI.s3",
+     offset: 0x0, symbol: {label: App, job: build, pattern: "**/Radar_SUZ05_Gen7.elf"}}
+  - {role: cal, program: "*_CAL_T008_*.sre", offset: 0x0}
 post_flash:
   reset: true
   run: false
