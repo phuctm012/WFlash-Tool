@@ -385,7 +385,9 @@ class SourceDialog(QDialog):
             self.load_refs()
 
     def _on_find_mode(self, *_args) -> None:
-        self._drop("commit", "jobs")  # a search of the other mode must not fill this one
+        # A search of the other mode must not fill this one; a late branch list would clear the
+        # commit's result. Back on Branch / tag, an empty list is read again (_show_page).
+        self._drop("commit", "jobs", "refs")
         self._choice = None
         self._clear_jobs()
         self._set_error("")

@@ -5,6 +5,7 @@ Task 13. GitLab is the real GitLabClient over FakeGitLabSession.
 """
 import json
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -242,6 +243,37 @@ def test_gui_source_manual_by_short_commit_fills_the_jobs_and_sets_the_part(qtbo
     assert dialog.ui.radioButton_findCommit.isChecked()
     assert dialog.ui.lineEdit_commitHash.text() == FAKE_COMMIT_SHA
     assert ok_button(dialog).isEnabled()  # keeping the current commit is allowed
+    dialog.reject()
+
+
+def test_gui_source_late_branch_list_keeps_the_commit_result(qtbot, env):
+    """Manual starts the branch list; By commit then finds the commit first. The branch list
+    arriving afterwards must not clear the commit's result (the flake of the final review)."""
+    release = threading.Event()
+
+    class SlowRefs(RefSession):
+        def get(self, url, params=None, timeout=None, verify=None, stream=False):
+            if url.endswith("/repository/branches"):
+                release.wait(5)
+            return super().get(url, params, timeout, verify, stream)
+
+    window = open_window(qtbot, env, SlowRefs())
+    dialog = open_dialog(qtbot, window, "ffi")
+    dialog.ui.pushButton_choiceManual.click()  # starts the branch list, held by the session
+    dialog.ui.radioButton_findCommit.click()
+    dialog.ui.lineEdit_commitHash.setText(FAKE_COMMIT_SHA[:8])
+    dialog.ui.pushButton_findCommit.click()
+    expected = f"{FAKE_COMMIT_SHA[:8]} \u00b7 {FAKE_COMMIT_TITLE} \u00b7 main, development"
+    qtbot.waitUntil(lambda: dialog.ui.label_findResult.text() == expected, timeout=5000)
+    release.set()
+    qtbot.waitUntil(lambda: not dialog.busy(), timeout=5000)
+    qtbot.wait(50)
+    assert dialog.ui.label_findResult.text() == expected
+    assert dialog.ui.tableWidget_jobs.rowCount() == 2
+    assert dialog.ui.label_sourceError.isHidden()
+    assert ok_button(dialog).isEnabled()
+    dialog.ui.radioButton_findRef.click()  # back to Branch / tag: the list is read again
+    qtbot.waitUntil(lambda: dialog.ui.comboBox_ref.count() > 0 and not dialog.busy(), timeout=5000)
     dialog.reject()
 
 
