@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wflash.core.errors import MappingError
+from wflash.core.file_list import find_cal_files  # noqa: F401  (re-exported until Task 14)
 from wflash.core.profile import Profile
 
 DEBUG_ROLES = {"bm", "fbl"}
@@ -40,10 +41,6 @@ class RowChange:
 class FlashPlan:
     programs: list[RowChange]
     symbols: list[RowChange]
-
-
-def find_cal_files(workspace_dir: Path, pattern: str) -> list[Path]:
-    return sorted(p for p in workspace_dir.glob(pattern) if p.is_file())
 
 
 def _find_program(rows, spec) -> ProgramRow:
