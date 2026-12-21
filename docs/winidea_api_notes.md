@@ -626,6 +626,16 @@ Consequences: a new row is ticked by default, so WFlash sets the tick before the
 
 Not verified yet: that `begin_program` programs a row added this way; whether winIDEA keeps added rows after the workspace is saved and reopened; the `Data.UMI` root (Bench 1).
 
+## Round 23: every field of a download row and a symbol file (spike 21, 2026-12-21)
+
+`spike/21_row_fields.py`, read only, same Bench 2 workspace as Round 22. It lists the fields each row stores in the `.xjrf`, then reads each one with `getOptionStr`; every read matched the XML.
+
+- **Winbond download row: exactly six fields**, all stored for every row: `Enabled`, `Offset`, `OffsetSub` (`'0x0'`), `Partition` (`'0'`), `Path`, `Type` (`'Auto'`). So two rows are swapped completely by exchanging these six.
+- The XML holds the list twice, under `HServerData.Data.UMI1.Devices.Devices.__.0.DownloadFiles` and `HServerData.HW.BDM.UMIConfig.Devices.Devices.__.0.DownloadFiles`, with the same rows. WFlash goes through the option API (`/iOPEN/UMIConfig...`), never through the file.
+- **Symbol file: 69 fields**, all stored: `Path`, `Load`, `PgmDestination`, `TargetDir`, `Area`, `OverrideMemArea`, `UseDefaultMSID`, `MSID.*` (7), `Permissions.*` (3), `PreProcessor.*` (4 scalars), `Options.*` (15, including `CodeOffset`, `SymbolOffset`, `InTargetDir`, `LoadAt 'SessionStart'`, `Type 'ELF'`) and `Options.Elf/Hex/IEEE/PE/UBROF.*`. The nested lists `PreProcessor.ExplicitFiles[]` and `Association.Associations[]` are empty in every row.
+- The rows differ in `Options.Elf.LoadCodeFrom`: `'Program Headers - Virtual'` for both `App_M7` files, `'Program Headers - Physical'` for `App_BBE` and `App_A53`. The default of a new row was not read (spike 20 read only a few fields), so a symbol file added by WFlash copies the 67 other fields from a file of the same application and reads them back.
+- Writing these fields with `setOption` (strings such as `'Straight (VFP)'`, `'Program Headers - Virtual'`) is not verified yet.
+
 ## Open questions
 
 1. **Version mismatch.** `isystem.connect` 9.26.11 against winIDEA 9.21.408. Connect, read, download, reset and run all worked, but `CLAUDE.md` requires the versions to match. Is there a Python SDK package under `C:/Data/_Devtools/Winidea408/` (9.21.408)? If yes, install it and re-run 01 to confirm nothing changes.
