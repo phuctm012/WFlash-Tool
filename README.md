@@ -1,9 +1,9 @@
 # WFlash Tool
 
 Tool desktop (Python + PySide6) để flash ECU **NXP SAF85xx** qua **winIDEA 9.21** (`isystem.connect`):
-chọn artifact từ GitLab CI, tự map file `.s3`/`.elf` vào workspace winIDEA đang mở, download vào external flash Winbond, reset + halt.
+mỗi part (FFI, CAL, BM, FBL, HPS hoặc file local) chọn nguồn riêng (commit đang checkout, job GitLab chọn tay hoặc file trên máy), ghi danh sách file vào workspace winIDEA đang mở, download vào external flash Winbond, reset + halt.
 
-> Trạng thái: adapter winIDEA thật đã viết theo kết quả spike (`docs/winidea_api_notes.md`) nhưng **chưa chạy thử trọn luồng trên ECU**. Các bước thử trên Windows và cách gửi kết quả: `docs/windows_test_guide.md`, mục "Vòng 7".
+> Trạng thái: luồng "mỗi part một dòng" (Phase 5.0 trong `docs/walkthrough.md`) mới chạy trên macOS với fake adapter; **chưa chạy trên ECU**. Việc ghi/xoá/thêm dòng trong danh sách file của winIDEA, nạp một dòng thêm bằng API và workspace `Data.UMI` là những điều chưa được quan sát (`docs/winidea_api_notes.md`). Các bước thử trên Windows và cách gửi kết quả: `docs/windows_test_guide.md`, mục "Vòng 24". Luồng cũ (chỉ đổi path) đã đạt trên ECU tới Vòng 23.
 
 ## Chạy từ source
 
@@ -35,7 +35,7 @@ Tham số: `--adapter real|fake`, `--verbose` (không cần nữa: lời gọi w
 
 Fake adapter giả lập lỗi qua biến môi trường `WFLASH_FAKE_FAIL` (nối bằng dấu phẩy):
 `list_instances` (không có instance), `connect`, `connection_lost`, `read_programs`, `read_applications`,
-`set_path` (đổi path bị từ chối — cả lúc rollback, nên GUI hiện cảnh báo ROLLBACK FAILED), `download` (lỗi ở 50%), `reset`, `verify` (so mẫu flash lỗi), `no_cancel` (download không hủy được, giống adapter thật).
+`write_list` (ghi danh sách file lỗi giữa chừng), `add_item`, `remove_item`, `readback` (đọc lại thấy khác), `download` (lỗi ở 50%), `reset`, `verify` (so mẫu flash lỗi), `no_cancel` (download không hủy được, giống adapter thật).
 `WFLASH_FAKE_DOWNLOAD_S=10` đổi thời gian download giả lập.
 
 ## Cấu hình
@@ -45,56 +45,45 @@ Mọi cài đặt nằm ở tab **Setting** (không còn popup Preferences) và 
 1. **General**: profile luôn lấy từ thư mục `profiles` đi kèm app (hiện chỉ có `suz05.yaml`). Dòng chọn **Profile** (và **Reload**) chỉ hiện khi có từ hai profile trở lên. **Download folder** (để trống = mặc định `%LOCALAPPDATA%\WFlash\cache`; app giữ 10 bản tải gần nhất).
 2. **GitLab connection**: **GitLab URL** gồm cả group (ví dụ `https://gitlab.hella.com/alm/projects_group/e-ad_group/e-ad_radar_cust_suz05_group`; profile có thể cho sẵn URL này) và **Access token** (scope `read_api`, lưu trong Windows Credential Manager / keychain theo host, không bao giờ ghi ra file). Chứng chỉ HTTPS luôn được kiểm tra theo kho chứng chỉ của Windows (thư viện `truststore`), nên chứng chỉ nội bộ mà IT đã cài vào Windows dùng được ngay.
 3. **winIDEA**: instance (**Refresh**, hoặc F5) và **After flash**: Reset target, Run after reset, Verify samples.
-4. **Profile** (`profiles/*.yaml`): project GitLab (tên ngắn thì được ghép với group trong GitLab URL), filter tên job, pattern file, và tên đích trong winIDEA. `winidea_entry` là tên file của dòng đang tick trong Download Files của thiết bị flash; `winidea_app` là `<Application>/<tên file symbol>`. File trong artifact phải trùng tên với file đang cấu hình. Nếu các file nằm ở nhiều artifact, khai báo `sources` và ghi `source` cho từng đích: tab Flash có một nút Load cho mỗi nguồn, mỗi dòng mapping chỉ thấy file của nguồn đó, và Flash chỉ bật khi đủ mọi nguồn. Hai artifact CI khác commit thì app hiện cảnh báo nhưng vẫn cho flash. Xem `profiles/suz05.yaml`.
+4. **Profile** (`profiles/*.yaml`): danh sách `parts` có thứ tự (FFI, CAL, BM, FBL, HPS). Mỗi part có project GitLab (tên ngắn thì được ghép với group trong GitLab URL), job (hoặc `job_from` lấy tên job từ build variant), pattern file flash (`program`), offset mặc định và pattern file `.elf` (`symbol`); CAL không có project, file `.sre` lấy cạnh `.xjrf`. `builds` là các build variant của FFI. WFlash không còn tìm dòng theo tên: nó ghi cả danh sách Download Files của Winbond và Symbol Files của `App_M7` theo vị trí. Xem `profiles/suz05.yaml`.
 
-Mở lại app thì mọi thứ của phiên trước được khôi phục: profile, repo, chế độ Firmware và job chọn tay của từng phần, Advanced Debug, After flash, kích thước cửa sổ, tab đang mở. Firmware theo commit được tải lại (hoặc lấy từ cache); app **không bao giờ tự flash**.
+Mở lại app thì mọi thứ của phiên trước được khôi phục: profile, nguồn, repo, job chọn tay, file local, offset và dấu tick của từng part, After flash, kích thước cửa sổ, tab đang mở. Firmware theo commit được tải lại (hoặc lấy từ cache); app **không bao giờ tự flash**.
 
 ## Giao diện
 
-- Một cửa sổ duy nhất. Phần đầu: nút **Flash** lớn (khi đang flash, chính nút đó thành **Cancel** màu đỏ), thanh tiến trình, nhãn `phần trăm | ETA | Speed` và `Step: …`. Thanh này cũng hiện tiến trình tải artifact và checkout; xong thì kết quả flash trước đó hiện lại.
-- Thanh menu: **File** (Export debug bundle Ctrl+E, Open flash history, Open log folder, Open download folder, Exit Ctrl+Q), **View** (Dark mode, Flash/GitLab/Setting Ctrl+1/2/3), **Tools** (Test GitLab connection, Check winIDEA cores — chỉ đọc, Refresh winIDEA instances F5), **Help** (User Guide F1 — hướng dẫn HTML tiếng Anh, About WFlash).
-- Ba tab, phần đầu và tab Information dùng chung:
-  - **Flash** (việc hằng ngày): khung **Firmware to flash** (mỗi phần một khối: From commit/Manual, Build/Job, Branch, Commit, Status; dòng Advanced Debug on/off), hoặc **Load from GitLab…** với profile không có `builds`; hai bảng file bên phải.
-  - **GitLab** (chỉ với profile có `builds`): App, Boot Manager, Flash Bootloader — xem mục dưới.
+- Một cửa sổ duy nhất. Phần đầu: nút **Flash** lớn (khi đang flash, chính nút đó thành **Cancel** màu đỏ), nút **Load to winIDEA**, thanh tiến trình, nhãn `phần trăm | ETA | Speed` và `Step: …` (kèm "not loaded into winIDEA yet" khi bảng khác những gì WFlash ghi lần cuối). Thanh này cũng hiện tiến trình tải artifact và checkout; xong thì kết quả flash trước đó hiện lại.
+- Thanh menu: **File** (Export debug bundle Ctrl+E, Open flash history, Open log folder, Open download folder, Exit Ctrl+Q), **View** (Dark mode, Flash/Setting Ctrl+1/2), **Tools** (Test GitLab connection, Check winIDEA cores — chỉ đọc, **Restore winIDEA files…**, Power-cycle ECU, Connect/Disconnect JTAG, Refresh winIDEA instances F5), **Help** (User Guide F1 — hướng dẫn HTML tiếng Anh, About WFlash).
+- Hai tab, phần đầu và tab Information dùng chung:
+  - **Flash**: bảng **Program Files** (FFI, CAL, BM, FBL, HPS cố định, rồi file local thêm bằng **+ Add local file…**, bỏ bằng **Remove**) và bảng **Symbol Files (App_M7)** (ELF của từng part, theo dòng program của part). Cột: tick · Part · Source · File (tên file; rê chuột xem đường dẫn) · Build (commit ngắn + ✓/⏳/⬇/✗) · Offset (sửa được; màu cam khi khác mặc định, nhấp đúp để reset) · **Choose…**. Part chưa có nguồn là "Not set" và không tick được.
   - **Setting**: xem mục Cấu hình.
-- Hai bảng của tab Flash: **Program Files** (cột Offset) và **Symbol Files**, mỗi bảng có cột `#` và cột Source (FFI, CAL, BM, FBL, ELF…); dòng đỏ là dòng chưa có file. Thanh trạng thái hiện version và tác giả.
-- Theme **Teal** sáng (mặc định) hoặc tối (View → Dark mode). Speed/ETA chỉ là **ước lượng**: winIDEA chỉ báo phần trăm, còn số byte lấy từ kích thước file `.s3` trên đĩa.
+- Thanh trạng thái hiện version và tác giả. Theme **Teal** sáng (mặc định) hoặc tối (View → Dark mode). Speed/ETA chỉ là **ước lượng**: winIDEA chỉ báo phần trăm, còn số byte lấy từ tổng kích thước các file đang tick.
 - Khi cửa sổ không được chọn: flash xong (Done/Failed/Cancelled) hoặc firmware đã sẵn sàng sau khi chờ pipeline thì app hiện thông báo khay hệ thống và nháy nút trên taskbar.
 
 ## Quy trình
 
-1. Chọn profile → **Load from GitLab…**:
-   - Project (mặc định lấy từ profile; sửa thì app nhớ theo từng profile) → **Load branches/tags** → chọn branch/tag → **Browse jobs…** rồi bấm **Download** ở dòng muốn tải (hoặc nhấp đúp), hoặc bấm **Download Selected Artifact**: tải job đang chọn, nếu chưa chọn dòng nào thì tải job thành công mới nhất khớp branch/tag + job name.
-   - **Stop** hủy lần tải đang chạy (popup vẫn mở); **Cancel** hủy rồi đóng popup. Tải xong popup tự đóng, cửa sổ chính dựng bảng mapping. Có cache theo job/version (nút ghi **Cached**).
-2. Kiểm tra bảng mapping; dòng đỏ (0 hoặc nhiều file khớp) phải chọn file thủ công — nút Flash chỉ bật khi mọi dòng đã có file.
-3. Chọn instance winIDEA đang mở (tab Setting) → **Flash**. Lỗi hoặc **Cancel** trong lúc đổi path/download sẽ khôi phục đường dẫn cũ trong workspace. Nếu chính việc khôi phục thất bại, cửa sổ hiện dải đỏ **ROLLBACK FAILED**: kiểm tra lại danh sách download/symbol file trong winIDEA trước khi flash tiếp.
-4. Đóng cửa sổ khi đang flash: tool hỏi xác nhận, hủy flash, chờ rollback xong rồi mới đóng.
-5. Mỗi lần flash ghi một dòng vào `%LOCALAPPDATA%\WFlash\flash_history.csv` (thời gian, profile, firmware từng phần, số lần reset/thử, thời gian lập trình, kết quả; giữ 5000 dòng). Mở bằng File → Open flash history; file cũng nằm trong debug bundle.
-
-## Tab GitLab (profile có `builds`)
-
-Profile khai báo `builds` (ví dụ `profiles/suz05.yaml`) thì có tab **GitLab** với ba phần: **App** (bắt buộc), **Boot Manager** và **Flash Bootloader** (repo không bắt buộc, chỉ hiện khi bật **Advanced Debug**). Mỗi phần có:
-
-1. **Project** (tên ngắn, ghép với group trong GitLab URL) và **Repository** (thư mục gốc của source, git; Browse). App hiện **Branch** (nút **Checkout**) và **Commit** (nút **Reload**), cảnh báo nếu có thay đổi chưa commit (chỉ cảnh báo). App đọc lại repo khi bấm Reload và mỗi khi bạn quay lại cửa sổ WFlash.
-2. **Checkout**: chọn branch hoặc commit, kèm trạng thái pipeline. Ô Branch cho gõ một phần tên để lọc. App **từ chối** checkout khi repo có thay đổi chưa commit, và không bao giờ stash, reset hay force. **Fetch** chỉ chạy `git fetch --prune`. Muốn lấy commit mới nhất của branch đang dùng: bấm **Fetch**, chọn `origin/<branch>` và commit trên cùng (nút đổi thành **Pull changes**) rồi bấm nút đó. Branch local được fast-forward lên commit mới nhất của origin (`merge --ff-only`). Nếu branch local có commit chưa push và origin cũng đã có commit mới, app từ chối và không di chuyển gì.
-3. **Build**: App chọn cấu hình build; job của Boot Manager đi theo build của App, job của Flash Bootloader lấy từ profile.
-4. **Firmware**: ◉ **From checked-out commit** — app tự tìm pipeline của đúng commit, tải job vào cache `cache/<branch>/<commit>_<build>/…`. Pipeline còn đang chạy (created, pending, running…) thì app chờ, hỏi lại mỗi 30 giây, tối đa 60 phút, và không tải trong lúc đang flash. Job `manual`, `skipped`, `failed` thì báo một lần, không tự thử lại cho tới khi bấm Reload. ○ **Manual** — **Choose Job** mở Load from GitLab cho phần đó; lựa chọn được nhớ qua lần mở app sau.
-5. Dòng trạng thái: `<ROLE>: <job> · <branch> · <commit> · Cached|Downloaded`.
-
-**CAL** bắt buộc, lấy từ thư mục chứa file `.xjrf` của workspace; không có thì Flash bị khóa. Advanced Debug bật thì app tick dòng `.bin` và ELF của BM, FBL trong workspace; tắt thì bỏ tick và **giữ nguyên trạng thái đó sau khi flash**. Thứ tự trong workspace là FFI → CAL → BM → FBL; BM và FBL ghi đè lên vùng của FFI. Khi flash lỗi, app trả lại đường dẫn cũ nhưng giữ dấu tick đã đặt.
+1. Mỗi part bấm **Choose…** và chọn nguồn:
+   - **From checked-out commit**: Repository (Browse…), Branch (Checkout…), Commit, Pipeline, Job. App tự tìm pipeline của đúng commit, tải job vào cache `cache/<branch>/<commit>_<build>/…`. Pipeline còn đang chạy (created, pending, running…) thì app chờ, hỏi lại mỗi 30 giây, tối đa 60 phút, và không tải trong lúc đang flash. Job `manual`, `skipped`, `failed` thì báo một lần, không tự thử lại cho tới khi bấm Reload. FFI có thêm **Build variant** (job FFI và ELF của App theo variant).
+   - **Manual**: chọn project, rồi tìm theo **Branch / tag** (bảng job thành công) hoặc theo **Commit** (gõ hash ngắn hoặc đầy đủ, **Find**: app đổi ra hash đầy đủ và liệt kê job thành công của đúng commit đó). Lựa chọn được nhớ qua lần mở app sau.
+   - **Local**: file trên máy (offset sửa trên dòng, không sửa trong popup). CAL chỉ có **Next to workspace** (file `*_CAL_T008_*.sre` cạnh `.xjrf`) và **Local**.
+   - Checkout: app **từ chối** khi repo có thay đổi chưa commit, và không bao giờ stash, reset hay force. **Fetch** chỉ chạy `git fetch --prune`. Muốn lấy commit mới nhất của branch đang dùng: bấm **Fetch**, chọn `origin/<branch>` và commit trên cùng (nút đổi thành **Pull changes**). Branch local được fast-forward (`merge --ff-only`); nếu đã phân nhánh thì app từ chối và không di chuyển gì.
+2. Tick các dòng muốn flash, kiểm tra offset. Lần đầu mở một workspace, tick lấy theo winIDEA.
+3. **Load to winIDEA** ghi danh sách file vào winIDEA và dừng (không flash). **Flash** làm đúng như vậy rồi nạp. WFlash ghi đè cả danh sách Download Files của Winbond và Symbol Files của `App_M7` cho khớp bảng: ghi đè dòng, thêm dòng ở cuối (tick trước, path sau), xoá dòng thừa từ index cao xuống thấp; không đụng device, verify, mass erase hay symbol của `App_BBE`/`App_A53`. Sau khi ghi, đọc lại và so với bảng; khác thì dừng, không flash. Trước khi ghi gì, kiểm tra: có ít nhất một dòng tick, file của dòng tick có tồn tại, `.bin` có offset, không part nào đang ⏳/⬇/✗.
+4. **Không có rollback.** Lỗi hoặc Cancel sau khi đã ghi thì winIDEA giữ danh sách WFlash đã ghi; thông báo nói rõ và nêu cách khôi phục: sửa nguyên nhân rồi Flash lại, Debug → Download bấm tay, hoặc **Tools → Restore winIDEA files…**. Trước lần ghi đầu tiên của mỗi lần Load/Flash, nếu danh sách trong winIDEA khác lần ghi trước của WFlash, app lưu bản sao (JSON) vào `<thư mục tải>\winidea_backups` (giữ 20 bản mới nhất); Restore chọn một bản và ghi lại, không nạp gì. Restore từ chối bản không có workspace và cảnh báo khi lỗi giữa chừng (danh sách winIDEA có thể lẫn cũ và mới).
+5. Đóng cửa sổ khi đang flash: tool hỏi xác nhận, hủy flash rồi mới đóng; winIDEA giữ danh sách đã ghi.
+6. Mỗi lần flash ghi một dòng vào `%LOCALAPPDATA%\WFlash\flash_history.csv` (thời gian, profile, firmware từng phần, số lần reset/thử, thời gian lập trình, kết quả; giữ 5000 dòng). Mở bằng File → Open flash history; file cũng nằm trong debug bundle.
 
 ## Log và gửi lỗi
 
-- Tab **Information** ở dưới cửa sổ: hiện INFO, WARNING, ERROR (màu theo level và theo theme), không có bộ lọc level; DEBUG chỉ ghi vào log file và debug bundle. Copy chép đúng các dòng đang hiện, Clear xóa khung. Popup GitLab có ô **GitLab log** riêng; các dòng đó cũng nằm trong log file. Mọi lời gọi winIDEA luôn được ghi vào log file (không còn tùy chọn Verbose).
+- Tab **Information** ở dưới cửa sổ: hiện INFO, WARNING, ERROR (màu theo level và theo theme), không có bộ lọc level; DEBUG chỉ ghi vào log file và debug bundle. Copy chép đúng các dòng đang hiện, Clear xóa khung. Mọi lời gọi winIDEA luôn được ghi vào log file (không còn tùy chọn Verbose).
 - Log file: `%LOCALAPPDATA%\WFlash\logs\` (Windows), `~/Library/Logs/WFlash/` (macOS), giữ 20 file gần nhất.
-- **File → Export debug bundle** (Ctrl+E): tạo `wflash_debug_<thời gian>.zip` gồm log, môi trường, profile, mapping, nguồn firmware (`source.json`), trạng thái workspace trước/sau, flash history và traceback. Token đã được che (`***`). Không xuất được trong lúc đang flash.
+- **File → Export debug bundle** (Ctrl+E): tạo `wflash_debug_<thời gian>.zip` gồm log, môi trường, profile, các dòng của bảng, nguồn firmware (`source.json`), danh sách file của winIDEA trước/sau khi ghi, flash history và traceback. Token đã được che (`***`). Không xuất được trong lúc đang flash.
 
 ## Phát triển
 
-- Layout GUI nằm trong các file Qt Designer `wflash/gui/main_window.ui`, `wflash/gui/gitlab_dialog.ui`, `wflash/gui/checkout_dialog.ui`. Sau khi sửa `.ui`:
+- Layout GUI nằm trong các file Qt Designer `wflash/gui/main_window.ui`, `wflash/gui/source_dialog.ui`, `wflash/gui/checkout_dialog.ui`. Sau khi sửa `.ui`:
 
       ~/.venvs/wflash/bin/pyside6-uic wflash/gui/main_window.ui -o wflash/gui/ui_main_window.py
-      ~/.venvs/wflash/bin/pyside6-uic wflash/gui/gitlab_dialog.ui -o wflash/gui/ui_gitlab_dialog.py
+      ~/.venvs/wflash/bin/pyside6-uic wflash/gui/source_dialog.ui -o wflash/gui/ui_source_dialog.py
       ~/.venvs/wflash/bin/pyside6-uic wflash/gui/checkout_dialog.ui -o wflash/gui/ui_checkout_dialog.py
 
   Không sửa tay `ui_*.py`.

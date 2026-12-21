@@ -636,6 +636,29 @@ Not verified yet: that `begin_program` programs a row added this way; whether wi
 - The rows differ in `Options.Elf.LoadCodeFrom`: `'Program Headers - Virtual'` for both `App_M7` files, `'Program Headers - Physical'` for `App_BBE` and `App_A53`. The default of a new row was not read (spike 20 read only a few fields), so a symbol file added by WFlash copies the 67 other fields from a file of the same application and reads them back.
 - Writing these fields with `setOption` (strings such as `'Straight (VFP)'`, `'Program Headers - Virtual'`) is not verified yet.
 
+## Used by WFlash since 2026-12-21 (part rows)
+
+The part-rows flow (spec `docs/superpowers/specs/2026-12-21-wflash-part-rows-design.md`) writes the whole Winbond download list and the `App_M7` symbol list. Only these calls reach winIDEA for it, all through `RealWinIDEAAdapter` (`read_list`, `add_item`, `remove_item`, `set_field`):
+
+| Call | Use | Evidence |
+|---|---|---|
+| `getDynamicOptionSize(url)` | row count of a list | Round 22 |
+| `getOptionStr(<list>[i].<field>)` | read every field of a row (6 per Winbond row; 69 per `App_M7` file, field names taken from the `.xjrf`) | Round 23 |
+| `addDynamicOption(<list url>)` | append a row with winIDEA's defaults; returns the new index | Round 22 |
+| `removeDynamicOption(<list url>, index)` | remove one row, always from the highest index down | Round 22 |
+| `setOption(<list>[i].Path / Enabled / Load, value)` + `getOptionStr` | write and read back | spike 14, Round 22 |
+
+Never used, and never to be used: `removeDynamicOption(url, -1)` (removes every row), `commitOptions`, `getOptionJSON` on a list, `umi.write/erase/flush`.
+
+**Not observed yet (UNVERIFIED, Vòng 24).** Everything below carries a `# UNVERIFIED:` comment in the adapter, and nothing in it is claimed to work on hardware until the user has run it:
+
+1. `setOption` of **symbol fields other than `Path` and `Load`**: a symbol row added by WFlash copies the 67 other fields (`Options.Elf.LoadCodeFrom`, `Options.Offset`, ...) from the first `App_M7` file, with strings such as `'Program Headers - Virtual'`. Round 23 only read them. The read-back in `set_field` still catches a value winIDEA did not keep.
+2. `setOption` of **`Offset`, `OffsetSub`, `Partition` and `Type`** of a Winbond row. Only `Path` and `Enabled` were written so far. Overwriting a row that exists writes whichever of the six differ.
+3. **`begin_program` programming a row added with `addDynamicOption`** (and a row whose offset WFlash changed). Round 12-13 show that `begin_program` programs every enabled row, but not rows added through the API.
+4. Whether winIDEA **keeps added and removed rows after the workspace is saved and reopened**, and whether the dialogs (Hardware > Winbond, Symbol Files) show them without saving. WFlash never saves the workspace.
+5. The **`/iOPEN/Data.UMI.Devices.Devices` root (Bench 1)**: spike 19 read it, nothing was added, removed or written through it.
+6. The `.xjrf` ancestry that WFlash uses to find the symbol fields (`Applications.__.N`) against a real workspace file; and, from the GitLab side, the status the server gives for an ambiguous short commit hash (404 or 400).
+
 ## Open questions
 
 1. **Version mismatch.** `isystem.connect` 9.26.11 against winIDEA 9.21.408. Connect, read, download, reset and run all worked, but `CLAUDE.md` requires the versions to match. Is there a Python SDK package under `C:/Data/_Devtools/Winidea408/` (9.21.408)? If yes, install it and re-run 01 to confirm nothing changes.

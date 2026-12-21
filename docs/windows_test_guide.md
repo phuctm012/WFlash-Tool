@@ -878,3 +878,24 @@ Không ghi flash. Build lại exe (hoặc `python main.py`) từ `main`.
 4. JTAG ▾ → Disconnect JTAG: chấm JTAG đỏ "JTAG disconnected"; Connect JTAG: xanh "JTAG CH-D connected".
 5. Trên Bench 1 hoặc 4: chọn bench đó; chấm nguồn phải thành "Power on (read HH:MM)" sau khoảng 1 s.
 6. Bấm Flash: các nút của dải bị khoá trong lúc flash.
+
+## Vòng 24: mỗi part một dòng, Load to winIDEA, Restore
+
+Build lại exe (hoặc `python main.py`) từ nhánh `feat/part-rows`. Tab GitLab, Advanced Debug, Load from GitLab và cơ chế rollback không còn: WFlash ghi cả danh sách Download Files của Winbond và Symbol Files của `App_M7` vào winIDEA, giữ bản sao lưu ở `<thư mục tải>\winidea_backups\`, và **không trả lại** danh sách cũ khi lỗi. Lúc này mới chỉ chạy trên macOS với fake adapter; mọi lời gọi winIDEA mới (xem `docs/winidea_api_notes.md`, mục "Used by WFlash since 2026-12-21") chưa được thấy trên phần cứng.
+
+**Bước 1 và 2 làm trên một BẢN COPY của workspace** (copy cả thư mục chứa `.xjrf`, mở bản copy trong winIDEA). Bản gốc chỉ dùng khi bước 1 đã đạt.
+
+1. **Load to winIDEA (không ghi flash).** Chọn nguồn cho các part (Choose…): FFI và BM, FBL, HPS lấy từ commit hoặc Manual, CAL "Next to workspace", thêm một file local. Tick vài dòng. Bấm **Load to winIDEA**. Mong đợi:
+   - Step ghi "Loaded into winIDEA", không có dòng "Programming" trong log.
+   - Trong winIDEA, *Hardware → Winbond W25Q64JW SPI*: danh sách Download Files đúng thứ tự và tick của bảng (kể cả dòng thêm mới, và các dòng thừa đã bị xoá); mỗi `.bin` đúng offset.
+   - *Symbol Files* của `App_M7`: đúng các ELF của bảng; `App_BBE` và `App_A53` không đổi. Mở một dòng symbol mới thêm vào: các tuỳ chọn ELF (`Load code from: Program Headers - Virtual`) giống file `App_M7` cũ.
+   - **Lưu workspace trong winIDEA, đóng và mở lại**: các dòng còn nguyên không? (đây là điều chưa biết).
+   - Có thư mục `winidea_backups` với một file `.json`.
+   - Tools → **Restore winIDEA files…**, chọn bản sao lưu: danh sách trong winIDEA trở lại như trước bước Load; không có gì được nạp. Dòng Step lại ghi "not loaded into winIDEA yet".
+2. **(FLASH) Flash với một dòng thêm mới và một dòng dịch chỗ.** ⚠️ **Ghi flash.** Cơ sở: `begin_program` nạp mọi dòng đang tick (Vòng 12–13), và đường nạp của `download()` không đổi so với Vòng 17–19. Rủi ro: một dòng thêm bằng API không được nạp, hoặc nạp sai offset (chưa ai thấy `begin_program` nạp dòng thêm bằng `addDynamicOption`); nếu lỗi sau `ERASING`, flash có thể trống. Cách làm: thêm một file local (ví dụ một `.s3` nhỏ đã biết là tốt) vào cuối, làm một dòng dịch chỗ (thứ tự part cố định, nên thêm hai file local rồi xoá file local đầu bằng Remove: dòng thứ hai nhảy lên vị trí của dòng thứ nhất trong winIDEA), bấm Flash. Sau Done: ECU chạy, đọc lại vùng của dòng thêm mới nếu có cách. Khôi phục: Debug → Download bấm tay trong winIDEA, hoặc Tools → Restore winIDEA files… rồi Flash lại.
+3. **Bench 1 (gốc `Data.UMI`)**: bước 1 (Load) trên workspace `DD_05_02_01`. Chưa ai thêm, xoá hay ghi dòng qua gốc `/iOPEN/Data.UMI.Devices.Devices`; mong đợi log `This workspace keeps its flash device under /iOPEN/Data.UMI.Devices.Devices`, và danh sách đúng như bước 1. Chỉ Flash khi Load đã đúng.
+4. Một lỗi có chủ ý (không ghi flash): rút probe hoặc tắt winIDEA giữa lúc Load; thông báo phải nói winIDEA có thể giữ danh sách WFlash đã ghi và nêu cách khôi phục (Debug → Download, hoặc Restore). Sau đó Restore bản sao lưu mới nhất.
+5. Hộp **Choose…**: Manual tìm theo commit (hash ngắn và đầy đủ) trên project thật; xem GitLab trả gì cho hash ngắn mơ hồ (404 hay 400) và WFlash báo gì.
+
+Gửi lại: debug bundle (có danh sách trước và sau), file `.json` trong `winidea_backups`, và ảnh *Hardware → Winbond* sau bước 1.
+
