@@ -881,7 +881,7 @@ Không ghi flash. Build lại exe (hoặc `python main.py`) từ `main`.
 
 ## Vòng 24: mỗi part một dòng, Load to winIDEA, Restore
 
-Build lại exe (hoặc `python main.py`) từ nhánh `feat/part-rows`. Tab GitLab, Advanced Debug, Load from GitLab và cơ chế rollback không còn: WFlash ghi cả danh sách Download Files của Winbond và Symbol Files của `App_M7` vào winIDEA, giữ bản sao lưu ở `<thư mục tải>\winidea_backups\`, và **không trả lại** danh sách cũ khi lỗi. Lúc này mới chỉ chạy trên macOS với fake adapter; mọi lời gọi winIDEA mới (xem `docs/winidea_api_notes.md`, mục "Used by WFlash since 2026-12-21") chưa được thấy trên phần cứng.
+Build lại exe (hoặc `python main.py`) từ nhánh `main` (đã gộp `feat/part-rows` ở commit `f1adbd3`). Tab GitLab, Advanced Debug, Load from GitLab và cơ chế rollback không còn: WFlash ghi cả danh sách Download Files của Winbond và Symbol Files của `App_M7` vào winIDEA, giữ bản sao lưu ở `<thư mục tải>\winidea_backups\`, và **không trả lại** danh sách cũ khi lỗi. Lúc này mới chỉ chạy trên macOS với fake adapter; mọi lời gọi winIDEA mới (xem `docs/winidea_api_notes.md`, mục "Used by WFlash since 2026-12-21") chưa được thấy trên phần cứng.
 
 **Bước 1 và 2 làm trên một BẢN COPY của workspace** (copy cả thư mục chứa `.xjrf`, mở bản copy trong winIDEA). Bản gốc chỉ dùng khi bước 1 đã đạt.
 
