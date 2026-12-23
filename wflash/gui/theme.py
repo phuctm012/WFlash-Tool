@@ -33,6 +33,12 @@ THEMES: dict[str, dict[str, str]] = {
         "banner_bg": "#fdecea",
         "banner_border": "#e6a5a0",
         "banner_text": "#8f1d17",
+        "file_ok": "#dcf1e2",
+        "file_wait": "#fbefcc",
+        "file_none": "#f3f5f7",
+        "file_bad": "#f9e0dd",
+        "switch_on": "#1d7a3e",
+        "switch_off": "#b3261e",
     },
     "dark": {
         "ground": "#1b2023",
@@ -59,6 +65,12 @@ THEMES: dict[str, dict[str, str]] = {
         "banner_bg": "#3a2324",
         "banner_border": "#7a3a37",
         "banner_text": "#f3b1ac",
+        "file_ok": "#1f3a2a",
+        "file_wait": "#3d3320",
+        "file_none": "#2a3134",
+        "file_bad": "#4a2a2c",
+        "switch_on": "#2a7f47",
+        "switch_off": "#b8332b",
     },
 }
 

@@ -16,10 +16,11 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QButtonGroup,
-    QComboBox, QDialog, QDialogButtonBox, QGridLayout,
-    QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QPushButton, QRadioButton, QSizePolicy, QStackedWidget,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+    QComboBox, QDialog, QDialogButtonBox, QFrame,
+    QGridLayout, QHBoxLayout, QHeaderView, QLabel,
+    QLineEdit, QPushButton, QRadioButton, QSizePolicy,
+    QSpacerItem, QStackedWidget, QTableWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget)
 
 class Ui_SourceDialog(object):
     def setupUi(self, SourceDialog):
@@ -110,50 +111,87 @@ class Ui_SourceDialog(object):
 
         self.gridLayout_commit.addWidget(self.pushButton_browseRepo, 0, 2, 1, 1)
 
-        self.label_branchCaption = QLabel(self.page_commit)
-        self.label_branchCaption.setObjectName(u"label_branchCaption")
+        self.label_checkedOutCaption = QLabel(self.page_commit)
+        self.label_checkedOutCaption.setObjectName(u"label_checkedOutCaption")
 
-        self.gridLayout_commit.addWidget(self.label_branchCaption, 1, 0, 1, 1)
+        self.gridLayout_commit.addWidget(self.label_checkedOutCaption, 1, 0, 1, 1)
 
-        self.label_branch = QLabel(self.page_commit)
-        self.label_branch.setObjectName(u"label_branch")
+        self.label_checkoutState = QLabel(self.page_commit)
+        self.label_checkoutState.setObjectName(u"label_checkoutState")
 
-        self.gridLayout_commit.addWidget(self.label_branch, 1, 1, 1, 1)
-
-        self.pushButton_checkout = QPushButton(self.page_commit)
-        self.pushButton_checkout.setObjectName(u"pushButton_checkout")
-
-        self.gridLayout_commit.addWidget(self.pushButton_checkout, 1, 2, 1, 1)
-
-        self.label_commitCaption = QLabel(self.page_commit)
-        self.label_commitCaption.setObjectName(u"label_commitCaption")
-
-        self.gridLayout_commit.addWidget(self.label_commitCaption, 2, 0, 1, 1)
-
-        self.label_commit = QLabel(self.page_commit)
-        self.label_commit.setObjectName(u"label_commit")
-
-        self.gridLayout_commit.addWidget(self.label_commit, 2, 1, 1, 2)
+        self.gridLayout_commit.addWidget(self.label_checkoutState, 1, 1, 1, 2)
 
         self.label_pipelineCaption = QLabel(self.page_commit)
         self.label_pipelineCaption.setObjectName(u"label_pipelineCaption")
 
-        self.gridLayout_commit.addWidget(self.label_pipelineCaption, 3, 0, 1, 1)
+        self.gridLayout_commit.addWidget(self.label_pipelineCaption, 2, 0, 1, 1)
 
         self.label_pipeline = QLabel(self.page_commit)
         self.label_pipeline.setObjectName(u"label_pipeline")
 
-        self.gridLayout_commit.addWidget(self.label_pipeline, 3, 1, 1, 2)
+        self.gridLayout_commit.addWidget(self.label_pipeline, 2, 1, 1, 2)
 
-        self.label_jobCaption = QLabel(self.page_commit)
-        self.label_jobCaption.setObjectName(u"label_jobCaption")
+        self.line_checkout = QFrame(self.page_commit)
+        self.line_checkout.setObjectName(u"line_checkout")
+        self.line_checkout.setFrameShape(QFrame.Shape.HLine)
+        self.line_checkout.setFrameShadow(QFrame.Shadow.Sunken)
 
-        self.gridLayout_commit.addWidget(self.label_jobCaption, 4, 0, 1, 1)
+        self.gridLayout_commit.addWidget(self.line_checkout, 3, 0, 1, 3)
 
-        self.label_job = QLabel(self.page_commit)
-        self.label_job.setObjectName(u"label_job")
+        self.label_branchCaption = QLabel(self.page_commit)
+        self.label_branchCaption.setObjectName(u"label_branchCaption")
 
-        self.gridLayout_commit.addWidget(self.label_job, 4, 1, 1, 2)
+        self.gridLayout_commit.addWidget(self.label_branchCaption, 4, 0, 1, 1)
+
+        self.comboBox_branch = QComboBox(self.page_commit)
+        self.comboBox_branch.setObjectName(u"comboBox_branch")
+        self.comboBox_branch.setEditable(True)
+        self.comboBox_branch.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+
+        self.gridLayout_commit.addWidget(self.comboBox_branch, 4, 1, 1, 1)
+
+        self.pushButton_fetch = QPushButton(self.page_commit)
+        self.pushButton_fetch.setObjectName(u"pushButton_fetch")
+
+        self.gridLayout_commit.addWidget(self.pushButton_fetch, 4, 2, 1, 1)
+
+        self.tableWidget_commits = QTableWidget(self.page_commit)
+        if (self.tableWidget_commits.columnCount() < 3):
+            self.tableWidget_commits.setColumnCount(3)
+        __qtablewidgetitem = QTableWidgetItem()
+        self.tableWidget_commits.setHorizontalHeaderItem(0, __qtablewidgetitem)
+        __qtablewidgetitem1 = QTableWidgetItem()
+        self.tableWidget_commits.setHorizontalHeaderItem(1, __qtablewidgetitem1)
+        __qtablewidgetitem2 = QTableWidgetItem()
+        self.tableWidget_commits.setHorizontalHeaderItem(2, __qtablewidgetitem2)
+        self.tableWidget_commits.setObjectName(u"tableWidget_commits")
+        self.tableWidget_commits.setMinimumSize(QSize(0, 170))
+        self.tableWidget_commits.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tableWidget_commits.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.tableWidget_commits.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tableWidget_commits.setWordWrap(False)
+        self.tableWidget_commits.verticalHeader().setVisible(False)
+
+        self.gridLayout_commit.addWidget(self.tableWidget_commits, 5, 0, 1, 3)
+
+        self.horizontalLayout_checkoutButtons = QHBoxLayout()
+        self.horizontalLayout_checkoutButtons.setObjectName(u"horizontalLayout_checkoutButtons")
+        self.label_checkoutStatus = QLabel(self.page_commit)
+        self.label_checkoutStatus.setObjectName(u"label_checkoutStatus")
+
+        self.horizontalLayout_checkoutButtons.addWidget(self.label_checkoutStatus)
+
+        self.horizontalSpacer_checkoutButtons = QSpacerItem(20, 10, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.horizontalLayout_checkoutButtons.addItem(self.horizontalSpacer_checkoutButtons)
+
+        self.pushButton_checkout = QPushButton(self.page_commit)
+        self.pushButton_checkout.setObjectName(u"pushButton_checkout")
+
+        self.horizontalLayout_checkoutButtons.addWidget(self.pushButton_checkout)
+
+
+        self.gridLayout_commit.addLayout(self.horizontalLayout_checkoutButtons, 6, 0, 1, 3)
 
         self.gridLayout_commit.setColumnStretch(1, 1)
         self.stackedWidget_source.addWidget(self.page_commit)
@@ -240,12 +278,12 @@ class Ui_SourceDialog(object):
         self.tableWidget_jobs = QTableWidget(self.page_manual)
         if (self.tableWidget_jobs.columnCount() < 3):
             self.tableWidget_jobs.setColumnCount(3)
-        __qtablewidgetitem = QTableWidgetItem()
-        self.tableWidget_jobs.setHorizontalHeaderItem(0, __qtablewidgetitem)
-        __qtablewidgetitem1 = QTableWidgetItem()
-        self.tableWidget_jobs.setHorizontalHeaderItem(1, __qtablewidgetitem1)
-        __qtablewidgetitem2 = QTableWidgetItem()
-        self.tableWidget_jobs.setHorizontalHeaderItem(2, __qtablewidgetitem2)
+        __qtablewidgetitem3 = QTableWidgetItem()
+        self.tableWidget_jobs.setHorizontalHeaderItem(0, __qtablewidgetitem3)
+        __qtablewidgetitem4 = QTableWidgetItem()
+        self.tableWidget_jobs.setHorizontalHeaderItem(1, __qtablewidgetitem4)
+        __qtablewidgetitem5 = QTableWidgetItem()
+        self.tableWidget_jobs.setHorizontalHeaderItem(2, __qtablewidgetitem5)
         self.tableWidget_jobs.setObjectName(u"tableWidget_jobs")
         self.tableWidget_jobs.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tableWidget_jobs.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -312,15 +350,29 @@ class Ui_SourceDialog(object):
         self.label_buildCaption.setText(QCoreApplication.translate("SourceDialog", u"Build variant", None))
         self.label_repoCaption.setText(QCoreApplication.translate("SourceDialog", u"Repository", None))
         self.pushButton_browseRepo.setText(QCoreApplication.translate("SourceDialog", u"Browse\u2026", None))
-        self.label_branchCaption.setText(QCoreApplication.translate("SourceDialog", u"Branch / tag", None))
-        self.label_branch.setText(QCoreApplication.translate("SourceDialog", u"-", None))
-        self.pushButton_checkout.setText(QCoreApplication.translate("SourceDialog", u"Checkout\u2026", None))
-        self.label_commitCaption.setText(QCoreApplication.translate("SourceDialog", u"Commit", None))
-        self.label_commit.setText(QCoreApplication.translate("SourceDialog", u"-", None))
+        self.label_checkedOutCaption.setText(QCoreApplication.translate("SourceDialog", u"Checked out", None))
+        self.label_checkoutState.setText(QCoreApplication.translate("SourceDialog", u"-", None))
         self.label_pipelineCaption.setText(QCoreApplication.translate("SourceDialog", u"Pipeline", None))
         self.label_pipeline.setText(QCoreApplication.translate("SourceDialog", u"-", None))
-        self.label_jobCaption.setText(QCoreApplication.translate("SourceDialog", u"Job", None))
-        self.label_job.setText(QCoreApplication.translate("SourceDialog", u"-", None))
+        self.label_branchCaption.setText(QCoreApplication.translate("SourceDialog", u"Branch", None))
+#if QT_CONFIG(tooltip)
+        self.comboBox_branch.setToolTip(QCoreApplication.translate("SourceDialog", u"Local branches and branches on the remote. Type part of a name to narrow the list.", None))
+#endif // QT_CONFIG(tooltip)
+        self.pushButton_fetch.setText(QCoreApplication.translate("SourceDialog", u"Fetch", None))
+#if QT_CONFIG(tooltip)
+        self.pushButton_fetch.setToolTip(QCoreApplication.translate("SourceDialog", u"git fetch --prune: update the remote branches. Changes nothing in your working tree.", None))
+#endif // QT_CONFIG(tooltip)
+        ___qtablewidgetitem = self.tableWidget_commits.horizontalHeaderItem(0)
+        ___qtablewidgetitem.setText(QCoreApplication.translate("SourceDialog", u"Commit", None))
+        ___qtablewidgetitem1 = self.tableWidget_commits.horizontalHeaderItem(1)
+        ___qtablewidgetitem1.setText(QCoreApplication.translate("SourceDialog", u"Message", None))
+        ___qtablewidgetitem2 = self.tableWidget_commits.horizontalHeaderItem(2)
+        ___qtablewidgetitem2.setText(QCoreApplication.translate("SourceDialog", u"Pipeline", None))
+        self.label_checkoutStatus.setText("")
+        self.pushButton_checkout.setText(QCoreApplication.translate("SourceDialog", u"Checkout", None))
+#if QT_CONFIG(tooltip)
+        self.pushButton_checkout.setToolTip(QCoreApplication.translate("SourceDialog", u"Runs at once: Cancel does not undo a checkout. Refused while the repository has local changes.", None))
+#endif // QT_CONFIG(tooltip)
         self.label_projectCaption.setText(QCoreApplication.translate("SourceDialog", u"Project", None))
         self.radioButton_findRef.setText(QCoreApplication.translate("SourceDialog", u"Branch / tag", None))
         self.radioButton_findCommit.setText(QCoreApplication.translate("SourceDialog", u"Commit", None))
@@ -328,12 +380,12 @@ class Ui_SourceDialog(object):
         self.lineEdit_commitHash.setPlaceholderText(QCoreApplication.translate("SourceDialog", u"Commit hash", None))
         self.pushButton_findCommit.setText(QCoreApplication.translate("SourceDialog", u"Find", None))
         self.label_findResult.setText("")
-        ___qtablewidgetitem = self.tableWidget_jobs.horizontalHeaderItem(0)
-        ___qtablewidgetitem.setText(QCoreApplication.translate("SourceDialog", u"Job", None))
-        ___qtablewidgetitem1 = self.tableWidget_jobs.horizontalHeaderItem(1)
-        ___qtablewidgetitem1.setText(QCoreApplication.translate("SourceDialog", u"Commit", None))
-        ___qtablewidgetitem2 = self.tableWidget_jobs.horizontalHeaderItem(2)
-        ___qtablewidgetitem2.setText(QCoreApplication.translate("SourceDialog", u"Finished", None))
+        ___qtablewidgetitem3 = self.tableWidget_jobs.horizontalHeaderItem(0)
+        ___qtablewidgetitem3.setText(QCoreApplication.translate("SourceDialog", u"Job", None))
+        ___qtablewidgetitem4 = self.tableWidget_jobs.horizontalHeaderItem(1)
+        ___qtablewidgetitem4.setText(QCoreApplication.translate("SourceDialog", u"Commit", None))
+        ___qtablewidgetitem5 = self.tableWidget_jobs.horizontalHeaderItem(2)
+        ___qtablewidgetitem5.setText(QCoreApplication.translate("SourceDialog", u"Finished", None))
         self.pushButton_browseLocal.setText(QCoreApplication.translate("SourceDialog", u"Browse\u2026", None))
         self.label_workspaceFile.setText("")
         self.label_sourceError.setText("")

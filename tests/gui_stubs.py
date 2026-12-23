@@ -342,7 +342,6 @@ class HostWindow(QMainWindow):
         self.settings_saved = 0
         self.flashing = False  # what flash_active() answers
         self.notified: list[str] = []
-        self.checkouts: list[tuple[object, Path]] = []
 
     def show_error(self, exc: BaseException) -> None:
         self.errors_shown.append(exc)
@@ -377,9 +376,6 @@ class HostWindow(QMainWindow):
 
     def notify(self, text: str) -> None:
         self.notified.append(text)
-
-    def open_checkout_for(self, part, path: Path) -> None:
-        self.checkouts.append((part, path))
 
     # FlashMixin provides the same in MainWindow: the instance combo's currentData().
     def selected_instance(self) -> dict | None:

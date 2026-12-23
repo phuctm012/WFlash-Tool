@@ -1,8 +1,8 @@
 """Choose… popup: the source of one part of the Program Files table (spec 2026-12-21, 3.2).
 
 FFI, BM, FBL and HPS choose From checked-out commit, Manual (a job found on GitLab by branch/tag
-or by commit hash) or Local (a file on this PC); CAL chooses Next to workspace or Local. FFI also
-chooses the build variant. OK hands the choice to the part's PartController (or, for CAL, to the
+or by commit hash) or Local (a file on this PC); CAL chooses Workspace (the .sre next to the
+.xjrf) or Local. FFI also chooses the build variant (not on Local: the file is chosen by hand). OK hands the choice to the part's PartController (or, for CAL, to the
 settings); Cancel changes nothing. The offset is never shown here: it is edited on the row.
 
 Host contract (MainWindow from Task 13; tests use HostWindow + PartRowsMixin): parts, profile,
@@ -11,6 +11,9 @@ current_build(), flash_active(), selected_instance(), _part_key(), rebuild_part_
 Task 13 composes `SourceDialogMixin` into MainWindow, calls `_init_source_dialog()` in
 `__init__` after `_init_part_rows()`, and `self._source_dialog.abort_for_close()` in closeEvent
 before it cancels and waits for the workers.
+
+The From checked-out commit page holds the checkout of the part's repository (CheckoutPanel,
+"checkout-" workers): branch, Fetch, the newest commits and Checkout, which runs at once.
 
 Threading (CLAUDE.md): every GitLab call runs on a pool thread under a "source-" key.
 - Rule 6: the dialog is built once, on the GUI thread, by `_init_source_dialog()`.
@@ -25,13 +28,14 @@ from functools import partial
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFileDialog, QHeaderView, QTableWidgetItem
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFileDialog, QHeaderView, QSizePolicy, QTableWidgetItem
 
 from wflash.core.errors import CancelledError, PipelineNotReady, ProfileError
 from wflash.core.file_list import State, find_cal_files
 from wflash.core.firmware_fetch import JobRow, browse_jobs, find_commit_jobs, resolve_commit
 from wflash.core.gitlab_url import project_path, split_gitlab_url
 from wflash.core.logging_setup import get_logger
+from wflash.gui.checkout_panel import DIRTY_TEXT, CheckoutPanel
 from wflash.gui.part_controller import COMMIT, LOCAL, MANUAL, PartController, error_text
 from wflash.gui.part_rows import PROGRAM_FILTER, WORKSPACE
 from wflash.gui.ui_source_dialog import Ui_SourceDialog
@@ -43,21 +47,22 @@ WORKER_PREFIX = "source-"
 DIALOG_CLOSE_TIMEOUT_S = 10.0
 SHORT = 8
 JOB_COLUMN, COMMIT_COLUMN, FINISHED_COLUMN = range(3)
-WORKSPACE_TEXT = "Next to workspace"
+WORKSPACE_TEXT = "Workspace"
 NO_VALUE = "-"
 
 
 def pipeline_text(part: PartController) -> tuple[str, str]:
-    """(short text, full status) of the part's pipeline: "✓ success", "⏳ Running", "✗ <status>"."""
+    """(short text, full status) of the part's pipeline: "✓ success", "Running", "✗ <status>".
+    Only ✓ and ✗ are symbols (user, 2026-12-23); everything else is a word."""
     if part.source != COMMIT:
         return NO_VALUE, ""
     row = part.program_row(False, None)
     if row.state is State.READY:
         return "\u2713 success", part.status
     if row.state is State.WAITING:
-        return "\u23f3 Running", row.problem
+        return "Running", row.problem
     if row.state is State.LOADING:
-        return "\u2b07 Loading", row.problem
+        return "Downloading\u2026", row.problem
     if row.state is State.NOT_SET or not row.problem:
         return NO_VALUE, ""
     return f"\u2717 {row.problem.split('. ')[0].rstrip('.')}", row.problem
@@ -79,6 +84,9 @@ class SourceDialog(QDialog):
         self._latest: dict[str, str] = {}  # kind of request -> key of the newest one
         self._job_rows: list[JobRow] = []
         self._choice: tuple[str, str, str] | None = None  # Manual: (project, commit, ref)
+        self._has_builds = False
+        self.checkout = CheckoutPanel(host, self.ui, self._set_error)  # rule 6: built here, on the GUI thread
+        self.checkout.checkedOut.connect(self._on_checked_out)
 
         header = self.ui.tableWidget_jobs.horizontalHeader()
         for column in (JOB_COLUMN, COMMIT_COLUMN):
@@ -87,8 +95,8 @@ class SourceDialog(QDialog):
             button.clicked.connect(self._on_choice)
         self.ui.comboBox_build.currentIndexChanged.connect(self._on_build_changed)
         self.ui.lineEdit_repo.textChanged.connect(self._update_controls)
+        self.ui.lineEdit_repo.editingFinished.connect(self._show_repo)
         self.ui.pushButton_browseRepo.clicked.connect(self.browse_repo)
-        self.ui.pushButton_checkout.clicked.connect(self.open_checkout)
         self.ui.lineEdit_project.textEdited.connect(self._on_project_edited)
         self.ui.lineEdit_project.editingFinished.connect(self._on_project_done)
         self.ui.radioButton_findRef.toggled.connect(self._on_find_mode)
@@ -109,6 +117,8 @@ class SourceDialog(QDialog):
     def prepare(self, role: str) -> None:
         """Called before open(): show the current source of `role` ("ffi", "cal", "bm"…)."""
         self._stop_workers(wait=True)
+        self.checkout.stop_workers(wait=True)
+        self.checkout.forget()
         self._unwatch()
         host = self._host
         self._role = role
@@ -128,7 +138,7 @@ class SourceDialog(QDialog):
         if current is not None:
             combo.setCurrentIndex(combo.findText(current.name))
         combo.blockSignals(False)
-        self.ui.widget_build.setVisible(bool(builds))
+        self._has_builds = bool(builds)  # shown on every page but Local (_show_page)
 
         self._reset_manual()
         self._set_error("")
@@ -164,14 +174,20 @@ class SourceDialog(QDialog):
 
     def done(self, result: int) -> None:
         self._stop_workers(wait=True)
+        self.checkout.stop_workers(wait=True)
         self._unwatch()
         super().done(result)
 
     def abort_for_close(self) -> None:
         """The main window is closing: drop every pending result (it cancels and waits itself)."""
         self._generation += 1
+        self.checkout.abort_for_close()
 
     def busy(self) -> bool:
+        """A GitLab search or git work of the checkout is running."""
+        return self._host._workers.has_running(WORKER_PREFIX) or self.checkout.busy()
+
+    def searching(self) -> bool:
         return self._host._workers.has_running(WORKER_PREFIX)
 
     def _unwatch(self) -> None:
@@ -214,7 +230,7 @@ class SourceDialog(QDialog):
         self._generation += 1  # rule 4: results already queued are now stale
         self._starts.clear()
         self._latest.clear()
-        if not self.busy():
+        if not self.searching():
             return
         for key in self._host._workers.running_keys():
             if key.startswith(WORKER_PREFIX):
@@ -267,12 +283,28 @@ class SourceDialog(QDialog):
 
     def _show_page(self) -> None:
         page = self._page()
-        self.ui.stackedWidget_source.setCurrentWidget(page)
+        stack = self.ui.stackedWidget_source
+        stack.setCurrentWidget(page)
+        # The popup is as tall as the page shown, not as the tallest page (the commit page holds
+        # the checkout list): hidden pages ask for no space.
+        for i in range(stack.count()):
+            other = stack.widget(i)
+            policy = QSizePolicy.Policy.Preferred if other is page else QSizePolicy.Policy.Ignored
+            other.setSizePolicy(policy, policy)
+        # Local needs no build variant: the file is chosen by hand. The saved variant is kept.
+        self.ui.widget_build.setVisible(self._has_builds and page is not self.ui.page_local)
         find = self.ui.page_findRef if self.ui.radioButton_findRef.isChecked() else self.ui.page_findCommit
         self.ui.stackedWidget_find.setCurrentWidget(find)
         if page is self.ui.page_manual and self.ui.radioButton_findRef.isChecked() and self.ui.comboBox_ref.count() == 0:
             self.load_refs()
+        if page is self.ui.page_commit:
+            self._show_repo()
+            if self.checkout.dirty:
+                self._set_error(DIRTY_TEXT)
         self._update_controls()
+        stack.updateGeometry()
+        self.layout().activate()  # the new size policies count before the popup takes its size
+        self.resize(self.width(), self.sizeHint().height())
 
     def _set_error(self, text: str) -> None:
         self.ui.label_sourceError.setText(text)
@@ -280,7 +312,7 @@ class SourceDialog(QDialog):
 
     def _update_controls(self, *_args) -> None:
         page = self._page()
-        idle = not self.busy()
+        idle = not self.searching()
         repo = self.ui.lineEdit_repo.text().strip()
         if page is self.ui.page_commit:
             ok = bool(repo)
@@ -293,7 +325,6 @@ class SourceDialog(QDialog):
         else:
             ok = True
         self.ui.buttonBox_source.button(QDialogButtonBox.StandardButton.Ok).setEnabled(ok)
-        self.ui.pushButton_checkout.setEnabled(bool(repo) and not self._host.flash_active())
         # A new search of the same kind supersedes the running one (rule 4), so these stay on.
         self.ui.pushButton_findCommit.setEnabled(bool(self.ui.lineEdit_commitHash.text().strip()))
 
@@ -327,36 +358,32 @@ class SourceDialog(QDialog):
         part = self._part
         if part is None:
             return
-        state = part.repo_state
-        if state is None:
-            branch = commit = NO_VALUE
-        else:
-            branch = state.branch or "(detached)"
-            commit = state.commit[:SHORT] + (" \u00b7 local changes" if state.dirty else "")
-        self.ui.label_branch.setText(branch)
-        self.ui.label_commit.setText(commit)
-        if state is not None:
-            self.ui.label_commit.setToolTip(state.commit)
+        # The Checked out line is the checkout panel's (the repository in the field); the pipeline
+        # is the part's, for the repository it follows now.
         text, status = pipeline_text(part)
-        self.ui.label_pipeline.setText(text)
+        jobs = ", ".join(self._jobs())
+        parts = [t for t in (text if text != NO_VALUE else "", f"job {jobs}" if jobs else "") if t]
+        self.ui.label_pipeline.setText(" \u00b7 ".join(parts) or NO_VALUE)
         self.ui.label_pipeline.setToolTip(status)
-        self.ui.label_job.setText(", ".join(self._jobs()) or NO_VALUE)
 
     def browse_repo(self, *_args) -> None:
         path = QFileDialog.getExistingDirectory(self, f"{self._spec.display_label} repository",
                                                 self.ui.lineEdit_repo.text().strip())
         if path:
             self.ui.lineEdit_repo.setText(path)
+            self._show_repo()
 
-    def open_checkout(self, *_args) -> None:
-        """Checkout… of the part's repository; a new repository in the field is applied first."""
-        part, repo = self._part, self.ui.lineEdit_repo.text().strip()
-        if part is None or not repo or self._host.flash_active():
+    def _show_repo(self, *_args) -> None:
+        """The checkout panel reads the repository in the field (once per repository)."""
+        if self._part is None or self._page() is not self.ui.page_commit:
             return
-        if repo != part.repo:
-            part.set_commit_source(repo, self.ui.lineEdit_project.text())
-            self._host.rebuild_part_rows()
-        part.open_checkout()
+        self.checkout.show_repo(self.ui.lineEdit_repo.text().strip(), self._part.full_project())
+
+    def _on_checked_out(self, path: str) -> None:
+        """A checkout ran: the part follows its repository's new commit if it is the one it uses."""
+        part = self._part
+        if part is not None and not self._host._closing and part.repo and Path(part.repo) == Path(path):
+            part.refresh_repo()
 
     # -- Manual ---------------------------------------------------------------------------
     def _reset_manual(self) -> None:
@@ -476,7 +503,7 @@ class SourceDialog(QDialog):
         fields = [commit.short_id or commit.id[:SHORT], commit.title, ", ".join(branches)]
         text = " \u00b7 ".join(f for f in fields if f)
         if not_ready is not None:  # OK stays allowed: the part then waits for the pipeline
-            text += f"\n\u23f3 {error_text(not_ready)}"
+            text += f"\n{error_text(not_ready)}"
         self.ui.label_findResult.setText(text)
         ref = rows[0].ref if rows else (branches[0] if branches else "")
         # Editing the project drops this result (rule 4), so the field still names its project.
@@ -509,7 +536,7 @@ class SourceDialog(QDialog):
             self._choice = None
         self._update_controls()
 
-    # -- Local / Next to workspace -----------------------------------------------------------
+    # -- Local / Workspace -----------------------------------------------------------
     def browse_local(self, *_args) -> None:
         current = self.ui.lineEdit_localFile.text().strip()
         path, _filter = QFileDialog.getOpenFileName(
@@ -567,7 +594,7 @@ class SourceDialog(QDialog):
             if page is self.ui.page_local:
                 host.settings.part_local[key] = local
             host._save_settings()
-            log.info("CAL source: %s", local if page is self.ui.page_local else "next to the workspace")
+            log.info("CAL source: %s", local if page is self.ui.page_local else "workspace (next to the .xjrf)")
             return
         project = self.ui.lineEdit_project.text()
         same_project = (project.strip() or part.default_project()) == part.project

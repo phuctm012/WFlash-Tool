@@ -112,6 +112,13 @@ QTableWidget {
 QTableWidget::item {
     padding: 3px;
 }
+/* A background here makes the stylesheet draw selected cells itself: Windows 11's own style
+   would draw an accent bar at the left of every selected cell (2026-12-23). */
+QTableWidget::item:selected {
+    background-color: #22383a;
+    color: #e4eceb;
+    border: none;
+}
 QHeaderView {
     background-color: #22383a;
 }
@@ -212,7 +219,8 @@ QScrollArea#scrollArea_setting, QWidget#scrollAreaWidgetContents_setting {
     background: transparent;
 }
 
-/* Bench strip on the Flash tab (mockup artboard 16). Dots: state on / off / busy / unknown. */
+/* Bench strip on the Flash tab (mockup artboards 22-23, 2026-12-23). The Power and JTAG buttons
+   are the state: green on, red off, grey unknown (Switch Debugger cannot report it). */
 QFrame#frame_bench {
     background-color: #232a2d;
     border: 1px solid #2bb3a3;
@@ -222,38 +230,37 @@ QLabel#label_benchStripName {
     color: #6fd3c6;
     font-weight: 600;
 }
-QLabel#label_benchPowerDot, QLabel#label_benchJtagDot {
-    font-size: 16px;
-    color: #6b7a7c;
-}
-QLabel#label_benchPowerDot[state="on"], QLabel#label_benchJtagDot[state="on"] {
-    color: #3a8a5c;
-}
-QLabel#label_benchPowerDot[state="off"], QLabel#label_benchJtagDot[state="off"] {
-    color: #c24b45;
-}
-QLabel#label_benchPowerDot[state="busy"], QLabel#label_benchJtagDot[state="busy"] {
-    color: #e0a03b;
-}
-QToolButton#toolButton_benchJtag {
-    background-color: #232a2d;
-    border: 1px solid #2bb3a3;
+QPushButton#pushButton_benchPower, QPushButton#pushButton_benchJtag {
+    background-color: #2a3134;
+    border: 1px solid #3a464a;
     border-radius: 6px;
-    color: #6fd3c6;
-    padding: 6px 26px 6px 14px;
+    color: #c4cfce;
+    font-weight: 600;
+    padding: 5px 12px;
 }
-QToolButton#toolButton_benchJtag:hover {
-    background-color: #22383a;
+QPushButton#pushButton_benchPower:hover, QPushButton#pushButton_benchJtag:hover {
+    background-color: #2e383b;
 }
-QToolButton#toolButton_benchJtag:pressed {
-    background-color: #262e31;
+QPushButton#pushButton_benchPower[state="on"], QPushButton#pushButton_benchJtag[state="on"] {
+    background-color: #2a7f47;
+    border-color: #2a7f47;
+    color: #ffffff;
 }
-QToolButton#toolButton_benchJtag:disabled {
-    border-color: #3a464a;
+QPushButton#pushButton_benchPower[state="off"], QPushButton#pushButton_benchJtag[state="off"] {
+    background-color: #b8332b;
+    border-color: #b8332b;
+    color: #ffffff;
+}
+QPushButton#pushButton_benchPower:disabled, QPushButton#pushButton_benchJtag:disabled {
     color: #6b7a7c;
 }
-QToolButton#toolButton_benchJtag::menu-indicator {
-    subcontrol-origin: padding;
-    subcontrol-position: center right;
-    right: 8px;
+QPushButton#pushButton_benchPower[state="on"]:disabled, QPushButton#pushButton_benchJtag[state="on"]:disabled {
+    background-color: #2e4a38;
+    border-color: #2e4a38;
+    color: #ffffff;
+}
+QPushButton#pushButton_benchPower[state="off"]:disabled, QPushButton#pushButton_benchJtag[state="off"]:disabled {
+    background-color: #4f2d2b;
+    border-color: #4f2d2b;
+    color: #ffffff;
 }

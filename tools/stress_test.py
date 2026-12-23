@@ -402,7 +402,7 @@ class Stress:
         self.press_ok(dialog, f"{label}: {role} Local")
 
     def choose_cal(self, window, path: Path | None, label: str) -> None:
-        """CAL: Local `path`, or Next to workspace when None."""
+        """CAL: Local `path`, or Workspace when None."""
         dialog = self.open_choose(window, "cal")
         self.check(not dialog.ui.pushButton_choiceManual.isVisible(), f"{label}: CAL has no Manual")
         if path is None:

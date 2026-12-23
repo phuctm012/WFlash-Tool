@@ -126,6 +126,8 @@ class PartController(QObject):
         self.manual: dict = {"commit": "", "ref": "", "files": {}}
         self.local_path = ""
         self.status = ""
+        self.load_percent: int | None = None  # the running download, for the File cell
+        self.load_text = ""
         self.repo_state: RepoState | None = None
         self.loaded: dict[str, tuple[Path, FirmwareSource]] = {}
         self._loaded_key: tuple | None = None  # (commit, jobs, project) last tried; blocks automatic retries
@@ -266,10 +268,6 @@ class PartController(QObject):
     def _save_manual(self) -> None:
         self.host.settings.part_manual[self.key()] = json.dumps(self.manual)
 
-    def open_checkout(self, *_args) -> None:
-        if self.repo and not self.host.flash_active() and not self.host._closing:
-            self.host.open_checkout_for(self, Path(self.repo))
-
     # -- queries ------------------------------------------------------------------------
     def busy(self) -> bool:
         return self.host._workers.is_running(self._repo_key) or self.host._workers.is_running(self._load_key)
@@ -357,10 +355,11 @@ class PartController(QObject):
             if not path.is_file():
                 return State.MISSING, path, f"File not found: {path}", ""
             return State.READY, path, "", ""
+        pending = (self.target_commit() or "")[:SHORT]
         if self.loading():
-            return State.LOADING, None, self.status or "Loading\u2026", ""
+            return State.LOADING, None, self.loading_text(), pending
         if self.waiting():
-            return State.WAITING, None, self.status, ""
+            return State.WAITING, None, self.status, pending
         stale = self.stale_reason()
         if stale:
             return State.FAILED, None, stale, ""
@@ -483,6 +482,7 @@ class PartController(QObject):
         # must not delete what another part (or this one, until it is replaced) shows and flashes.
         loaded = list(self.host.loaded_artifact_folders())
         self._load_for = key
+        self.load_percent, self.load_text = None, ""
         self._show_status(f"Looking for {', '.join(key[1])} of {sha[:SHORT]}…")
         self._load_key = self.host._workers.start(
             f"part-load-{self.role}",
@@ -499,8 +499,15 @@ class PartController(QObject):
             return build_cache_path(ref, sha, build.name, "FFI" if artifact == "program" else "ELF")
         return debug_cache_path(self.role, ref, sha, job)
 
+    def loading_text(self) -> str:
+        """What the File cell says while this part loads: the download and its percent."""
+        if self.load_text:
+            return f"{self.load_text}\u2026 {self.load_percent} %" if self.load_percent is not None else f"{self.load_text}\u2026"
+        return self.status or "Loading\u2026"
+
     def _on_progress(self, percent, text: str) -> None:
         if not self.host._closing:
+            self.load_percent, self.load_text = percent, text
             self.progress.emit(percent, text)
 
     def _on_loaded(self, key: str, results) -> None:
@@ -546,6 +553,7 @@ class PartController(QObject):
     def _on_worker_finished(self, _key: str) -> None:
         if self.host._closing:
             return
+        self.load_percent, self.load_text = None, ""
         self.busyChanged.emit()
         self.firmwareChanged.emit()  # the row leaves LOADING
 
