@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
     QMenu, QMenuBar, QPlainTextEdit, QProgressBar,
     QPushButton, QScrollArea, QSizePolicy, QSpacerItem,
     QStatusBar, QTabWidget, QTableWidget, QTableWidgetItem,
-    QToolButton, QVBoxLayout, QWidget)
+    QVBoxLayout, QWidget)
 
 class Ui_MainWindow(object):
     def setupUi(self, MainWindow):
@@ -142,47 +142,21 @@ class Ui_MainWindow(object):
 
         self.horizontalLayout_bench.addWidget(self.line_benchPower)
 
-        self.label_benchPowerDot = QLabel(self.frame_bench)
-        self.label_benchPowerDot.setObjectName(u"label_benchPowerDot")
+        self.pushButton_benchPower = QPushButton(self.frame_bench)
+        self.pushButton_benchPower.setObjectName(u"pushButton_benchPower")
+        self.pushButton_benchPower.setMinimumSize(QSize(104, 0))
 
-        self.horizontalLayout_bench.addWidget(self.label_benchPowerDot)
+        self.horizontalLayout_bench.addWidget(self.pushButton_benchPower)
 
-        self.label_benchPower = QLabel(self.frame_bench)
-        self.label_benchPower.setObjectName(u"label_benchPower")
+        self.pushButton_benchJtag = QPushButton(self.frame_bench)
+        self.pushButton_benchJtag.setObjectName(u"pushButton_benchJtag")
+        self.pushButton_benchJtag.setMinimumSize(QSize(104, 0))
 
-        self.horizontalLayout_bench.addWidget(self.label_benchPower)
-
-        self.line_benchJtag = QFrame(self.frame_bench)
-        self.line_benchJtag.setObjectName(u"line_benchJtag")
-        self.line_benchJtag.setFrameShape(QFrame.Shape.VLine)
-        self.line_benchJtag.setFrameShadow(QFrame.Shadow.Sunken)
-
-        self.horizontalLayout_bench.addWidget(self.line_benchJtag)
-
-        self.label_benchJtagDot = QLabel(self.frame_bench)
-        self.label_benchJtagDot.setObjectName(u"label_benchJtagDot")
-
-        self.horizontalLayout_bench.addWidget(self.label_benchJtagDot)
-
-        self.label_benchJtag = QLabel(self.frame_bench)
-        self.label_benchJtag.setObjectName(u"label_benchJtag")
-
-        self.horizontalLayout_bench.addWidget(self.label_benchJtag)
+        self.horizontalLayout_bench.addWidget(self.pushButton_benchJtag)
 
         self.horizontalSpacer_bench = QSpacerItem(20, 10, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
         self.horizontalLayout_bench.addItem(self.horizontalSpacer_bench)
-
-        self.pushButton_benchPowerCycle = QPushButton(self.frame_bench)
-        self.pushButton_benchPowerCycle.setObjectName(u"pushButton_benchPowerCycle")
-
-        self.horizontalLayout_bench.addWidget(self.pushButton_benchPowerCycle)
-
-        self.toolButton_benchJtag = QToolButton(self.frame_bench)
-        self.toolButton_benchJtag.setObjectName(u"toolButton_benchJtag")
-        self.toolButton_benchJtag.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-
-        self.horizontalLayout_bench.addWidget(self.toolButton_benchJtag)
 
 
         self.verticalLayout_main.addWidget(self.frame_bench)
@@ -673,12 +647,16 @@ class Ui_MainWindow(object):
         self.label_flashStats.setText(QCoreApplication.translate("MainWindow", u"ETA: -- | Speed: --", None))
         self.label_step.setText(QCoreApplication.translate("MainWindow", u"Step: Idle", None))
         self.label_benchStripName.setText(QCoreApplication.translate("MainWindow", u"Bench 2 \u00b7 ECU 1", None))
-        self.label_benchPowerDot.setText(QCoreApplication.translate("MainWindow", u"\u25cf", None))
-        self.label_benchPower.setText(QCoreApplication.translate("MainWindow", u"Power unknown", None))
-        self.label_benchJtagDot.setText(QCoreApplication.translate("MainWindow", u"\u25cf", None))
-        self.label_benchJtag.setText(QCoreApplication.translate("MainWindow", u"JTAG unknown", None))
-        self.pushButton_benchPowerCycle.setText(QCoreApplication.translate("MainWindow", u"Power-cycle ECU", None))
-        self.toolButton_benchJtag.setText(QCoreApplication.translate("MainWindow", u"JTAG", None))
+        self.pushButton_benchPower.setText(QCoreApplication.translate("MainWindow", u"Power ?", None))
+#if QT_CONFIG(tooltip)
+        self.pushButton_benchPower.setToolTip(QCoreApplication.translate("MainWindow", u"Switch the ECU power on or off.", None))
+#endif // QT_CONFIG(tooltip)
+        self.pushButton_benchPower.setProperty(u"state", QCoreApplication.translate("MainWindow", u"unknown", None))
+        self.pushButton_benchJtag.setText(QCoreApplication.translate("MainWindow", u"JTAG ?", None))
+#if QT_CONFIG(tooltip)
+        self.pushButton_benchJtag.setToolTip(QCoreApplication.translate("MainWindow", u"Connect or disconnect JTAG for this ECU.", None))
+#endif // QT_CONFIG(tooltip)
+        self.pushButton_benchJtag.setProperty(u"state", QCoreApplication.translate("MainWindow", u"unknown", None))
         self.label_programFiles.setText(QCoreApplication.translate("MainWindow", u"Program Files", None))
         self.pushButton_addLocalProgram.setText(QCoreApplication.translate("MainWindow", u"+ Add local file\u2026", None))
         self.pushButton_removeProgram.setText(QCoreApplication.translate("MainWindow", u"Remove", None))

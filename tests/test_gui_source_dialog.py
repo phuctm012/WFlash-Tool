@@ -156,7 +156,7 @@ def test_gui_source_cal_shows_two_choices(qtbot, env, tmp_path):
     window = open_window(qtbot, env)
     dialog = open_dialog(qtbot, window, "cal")
     assert dialog.windowTitle() == "Choose CAL"
-    assert dialog.ui.pushButton_choiceCommit.text() == "Next to workspace"
+    assert dialog.ui.pushButton_choiceCommit.text() == "Workspace"
     assert not dialog.ui.pushButton_choiceManual.isVisible()
     assert dialog.ui.pushButton_choiceLocal.isVisible()
     assert not dialog.ui.widget_build.isVisible()
@@ -179,7 +179,7 @@ def test_gui_source_cal_shows_two_choices(qtbot, env, tmp_path):
     dialog.ui.pushButton_choiceCommit.click()
     ok_button(dialog).click()
     assert window.settings.part_modes[f"{PROFILE_FILE}#cal"] == "workspace"
-    assert source_cell(window, 1) == "Next to workspace"
+    assert source_cell(window, 1) == "Workspace"
 
 
 def test_gui_source_other_roles_restore_the_commit_choice(qtbot, env):
@@ -204,8 +204,7 @@ def test_gui_source_ffi_shows_the_build_variant(qtbot, env, monkeypatch):
     assert combo.currentText() == "stingray_3p5mb_no_HTSM"
     combo.setCurrentIndex(1)
     assert dialog.ui.label_job.text() == "create_ffi_stingray_3p5mb, build"
-    dialog.ui.pushButton_choiceLocal.click()
-    dialog.ui.lineEdit_localFile.setText(str(env["workspace"]))  # any existing file
+    dialog.ui.lineEdit_repo.setText(str(env["tmp"]))  # From checked-out commit: the variant applies
     ok_button(dialog).click()
     assert window.settings.last_build[PROFILE_FILE] == "stingray_3p5mb"
     assert window.current_build().name == "stingray_3p5mb"
@@ -313,7 +312,7 @@ def test_gui_source_commit_with_a_running_job_waits(qtbot, env):
     find_commit(qtbot, dialog, FAKE_COMMIT_SHA)
     text = dialog.ui.label_findResult.text()
     assert text.startswith(f"{FAKE_COMMIT_SHA[:8]} \u00b7 {FAKE_COMMIT_TITLE}")
-    assert "\u23f3" in text and "build is running" in text
+    assert "\u23f3" not in text and "build is running" in text  # words, no icon
     assert dialog.ui.label_sourceError.isHidden()
     assert ok_button(dialog).isEnabled()  # the part then waits for the pipeline
     ok_button(dialog).click()
@@ -481,3 +480,23 @@ def test_gui_source_clicking_the_current_choice_keeps_it(qtbot, env):
     dialog.ui.pushButton_choiceCommit.click()
     assert dialog.ui.pushButton_choiceCommit.isChecked()
     dialog.reject()
+
+
+def test_gui_source_local_page_has_no_build_variant(qtbot, env, tmp_path):
+    window = open_window(qtbot, env)
+    dialog = open_dialog(qtbot, window, "ffi")
+    assert dialog.ui.widget_build.isVisible()  # From checked-out commit
+    dialog.ui.pushButton_choiceManual.click()
+    assert dialog.ui.widget_build.isVisible()
+    dialog.ui.pushButton_choiceLocal.click()
+    assert not dialog.ui.widget_build.isVisible()  # the file is chosen by hand
+    before = window.settings.last_build.get(PROFILE_FILE)
+    local = tmp_path / "ffi.s3"
+    local.write_text("S0")
+    dialog.ui.lineEdit_localFile.setText(str(local))
+    ok_button(dialog).click()
+    assert window.settings.last_build.get(PROFILE_FILE) == before  # the saved variant is kept
+    dialog = open_dialog(qtbot, window, "ffi")
+    assert not dialog.ui.widget_build.isVisible()  # opens on Local
+    dialog.ui.pushButton_choiceCommit.click()
+    assert dialog.ui.widget_build.isVisible()

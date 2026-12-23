@@ -162,37 +162,40 @@ winIDEA</string>
         </widget>
        </item>
        <item>
-        <widget class="QLabel" name="label_benchPowerDot">
+        <widget class="QPushButton" name="pushButton_benchPower">
+         <property name="minimumSize">
+          <size>
+           <width>104</width>
+           <height>0</height>
+          </size>
+         </property>
          <property name="text">
-          <string>●</string>
+          <string>Power ?</string>
+         </property>
+         <property name="toolTip">
+          <string>Switch the ECU power on or off.</string>
+         </property>
+         <property name="state" stdset="0">
+          <string>unknown</string>
          </property>
         </widget>
        </item>
        <item>
-        <widget class="QLabel" name="label_benchPower">
-         <property name="text">
-          <string>Power unknown</string>
+        <widget class="QPushButton" name="pushButton_benchJtag">
+         <property name="minimumSize">
+          <size>
+           <width>104</width>
+           <height>0</height>
+          </size>
          </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="Line" name="line_benchJtag">
-         <property name="orientation">
-          <enum>Qt::Orientation::Vertical</enum>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QLabel" name="label_benchJtagDot">
          <property name="text">
-          <string>●</string>
+          <string>JTAG ?</string>
          </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QLabel" name="label_benchJtag">
-         <property name="text">
-          <string>JTAG unknown</string>
+         <property name="toolTip">
+          <string>Connect or disconnect JTAG for this ECU.</string>
+         </property>
+         <property name="state" stdset="0">
+          <string>unknown</string>
          </property>
         </widget>
        </item>
@@ -208,23 +211,6 @@ winIDEA</string>
           </size>
          </property>
         </spacer>
-       </item>
-       <item>
-        <widget class="QPushButton" name="pushButton_benchPowerCycle">
-         <property name="text">
-          <string>Power-cycle ECU</string>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="toolButton_benchJtag">
-         <property name="text">
-          <string>JTAG</string>
-         </property>
-         <property name="popupMode">
-          <enum>QToolButton::ToolButtonPopupMode::InstantPopup</enum>
-         </property>
-        </widget>
        </item>
       </layout>
      </widget>

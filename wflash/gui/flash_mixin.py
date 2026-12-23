@@ -198,8 +198,8 @@ class FlashMixin:
             widget.setEnabled(bench_on)
         for action in (self.ui.action_powerCycle, self.ui.action_jtagConnect, self.ui.action_jtagDisconnect):
             action.setEnabled(bench_on and not flashing)
-        for button in (self.ui.pushButton_benchPowerCycle, self.ui.toolButton_benchJtag):
-            button.setEnabled(bench_on and not flashing)
+        for button in (self.ui.pushButton_benchPower, self.ui.pushButton_benchJtag):
+            button.setEnabled(bench_on and not flashing and not self.tools_busy())
         self._show_step()
         if self._closing:
             self.lock_menus()  # a worker finishing during the close wait must not re-enable them

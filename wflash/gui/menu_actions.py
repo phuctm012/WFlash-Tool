@@ -220,6 +220,10 @@ class MenuActionsMixin:
     def power_cycle_ecu(self, *_args) -> None:
         self._start_bench("power cycle", _power_cycle, "power")
 
+    def switch_bench_power(self, on: bool) -> None:
+        """The Power button of the bench strip: on or off, and it stays so (user, 2026-12-23)."""
+        self._start_bench(f"power {'on' if on else 'off'}", partial(_switch_power, on), "power", "on" if on else "off")
+
     def connect_jtag(self, *_args) -> None:
         self._start_bench("connect JTAG", partial(_switch_jtag, True), "jtag", "on")
 
@@ -258,7 +262,7 @@ class MenuActionsMixin:
         log.info("%s", text)
         kind, result = getattr(self, "_bench_pending", ("", ""))
         if kind == "power":
-            self.bench_note_power("on")  # a power cycle always ends with the power on
+            self.bench_note_power(result)  # "on" after a power cycle: it always ends with the power on
         elif kind == "jtag":
             self.bench_note_jtag(result)
 
@@ -266,12 +270,10 @@ class MenuActionsMixin:
         if self._closing:
             return
         kind, _result = getattr(self, "_bench_pending", ("", ""))
-        if kind == "power":
-            self._bench_power = ("unknown", "", "", False)
-        elif kind == "jtag":
-            self._bench_jtag = ("unknown", "", "", False)
-        if kind and hasattr(self, "refresh_bench_strip"):
-            self.refresh_bench_strip()
+        if kind == "power" and hasattr(self, "bench_note_power"):
+            self.bench_note_power("unknown")
+        elif kind == "jtag" and hasattr(self, "bench_note_jtag"):
+            self.bench_note_jtag("unknown")
         self._on_tool_failed(key, exc)
 
     def _on_tool_failed(self, _key: str, exc: BaseException) -> None:
@@ -331,6 +333,11 @@ def _power_cycle(switch: BenchSwitch, ctx: WorkerContext) -> str:
     if ctx.cancel.cancelled:
         return "ECU power is on again (power cycle cut short)."
     return "ECU power-cycled. Check winIDEA cores before flashing."
+
+
+def _switch_power(on: bool, switch: BenchSwitch, _ctx: WorkerContext) -> str:
+    switch.power(on)
+    return "ECU power is on." if on else "ECU power is off."
 
 
 def _switch_jtag(connected: bool, switch: BenchSwitch, _ctx: WorkerContext) -> str:

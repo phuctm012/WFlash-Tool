@@ -153,48 +153,66 @@ def test_gui_usb_relay_bench_shows_its_wiring_and_reads_the_power(env, qtbot):
     ui.checkBox_benchEnabled.setChecked(True)
     ui.comboBox_benchName.setCurrentIndex(list(bench_switch.BENCHES).index("Bench 4"))
     assert ui.label_benchWiring.text() == "JTAG: Switch Debugger CH-B  ·  Power: USB relay 2 (relay on = power on)"
-    qtbot.waitUntil(lambda: ui.label_benchPower.text().startswith("Power on (read "), timeout=3000)
+    qtbot.waitUntil(lambda: ui.pushButton_benchPower.text() == "Power ON", timeout=3000)
     assert env.reads == [2]
-    assert ui.label_benchPowerDot.property("state") == "on"
+    assert ui.pushButton_benchPower.property("state") == "on"
     ui.comboBox_benchName.setCurrentIndex(list(bench_switch.BENCHES).index("Bench 2"))
-    assert ui.label_benchPower.text() == "Power unknown"  # another bench: nothing known about it yet
+    assert ui.pushButton_benchPower.text() == "Power ?"  # another bench: nothing known about it yet
+    assert ui.pushButton_benchPower.property("state") == "unknown"
     assert env.reads == [2]  # Switch Debugger cannot be read
 
 
-# Bench strip on the Flash tab (mockup artboard 16, 2026-11-15).
+# Bench strip on the Flash tab: Power and JTAG buttons are the state (mockup artboards 22-23, 2026-12-23).
 def test_gui_strip_shows_when_bench_control_is_on(env):
     ui = env.window.ui
     ui.checkBox_benchEnabled.setChecked(True)
     assert not ui.frame_bench.isHidden()
     assert ui.label_benchStripName.text() == "Bench 2 · ECU 1"
-    assert ui.label_benchPower.text() == "Power unknown" and ui.label_benchJtag.text() == "JTAG unknown"
-    assert ui.pushButton_benchPowerCycle.isEnabled() and ui.toolButton_benchJtag.isEnabled()
-    menu = ui.toolButton_benchJtag.menu()
-    assert [a.text() for a in menu.actions()] == ["Connect JTAG", "Disconnect JTAG"]
+    assert ui.pushButton_benchPower.text() == "Power ?" and ui.pushButton_benchJtag.text() == "JTAG ?"
+    assert ui.pushButton_benchPower.property("state") == "unknown"
+    assert ui.pushButton_benchPower.isEnabled() and ui.pushButton_benchJtag.isEnabled()
+    assert not hasattr(ui, "pushButton_benchPowerCycle") and not hasattr(ui, "toolButton_benchJtag")
+    assert not hasattr(ui, "label_benchPowerDot")  # no dots, no "(sent …)": the times are in the log
     ui.checkBox_benchEnabled.setChecked(False)
     assert ui.frame_bench.isHidden()
 
 
-def test_gui_strip_power_cycle_button_shows_the_sent_state(env, qtbot):
-    ui = env.window.ui
-    ui.checkBox_benchEnabled.setChecked(True)
-    ui.pushButton_benchPowerCycle.click()
-    qtbot.waitUntil(lambda: ui.label_benchPower.text().startswith("Power on (sent "), timeout=3000)
-    assert ui.label_benchPower.text().endswith(", not read back)")
-    assert lines(env) == ["SwitchDebugger6Sensor4Relay;On;Relay;1\n", "SwitchDebugger6Sensor4Relay;Off;Relay;1\n"]
-
-
-def test_gui_strip_jtag_menu_shows_connected_and_disconnected(env, qtbot):
+def test_gui_strip_power_button_first_press_turns_on_then_toggles(env, qtbot):
     w = env.window
     ui = w.ui
     ui.checkBox_benchEnabled.setChecked(True)
-    ui.action_jtagConnect.trigger()
-    qtbot.waitUntil(lambda: ui.label_benchJtag.text().startswith("JTAG CH-D connected (sent "), timeout=3000)
-    assert ui.label_benchJtagDot.property("state") == "on"
+    ui.pushButton_benchPower.click()  # unknown counts as off: the first press is ON
+    qtbot.waitUntil(lambda: ui.pushButton_benchPower.text() == "Power ON", timeout=3000)
+    assert ui.pushButton_benchPower.property("state") == "on"
+    assert lines(env) == ["SwitchDebugger6Sensor4Relay;Off;Relay;1\n"]  # relay Off = power on
+    qtbot.waitUntil(lambda: ui.pushButton_benchPower.isEnabled(), timeout=3000)
+    ui.pushButton_benchPower.click()
+    qtbot.waitUntil(lambda: ui.pushButton_benchPower.text() == "Power OFF", timeout=3000)
+    assert ui.pushButton_benchPower.property("state") == "off"
+    assert lines(env)[-1] == "SwitchDebugger6Sensor4Relay;On;Relay;1\n"  # and it stays off
+    assert len(lines(env)) == 2
+
+
+def test_gui_strip_power_cycle_from_tools_shows_power_on(env, qtbot):
+    ui = env.window.ui
+    ui.checkBox_benchEnabled.setChecked(True)
+    ui.action_powerCycle.trigger()
+    qtbot.waitUntil(lambda: ui.pushButton_benchPower.text() == "Power ON", timeout=3000)
+    assert lines(env) == ["SwitchDebugger6Sensor4Relay;On;Relay;1\n", "SwitchDebugger6Sensor4Relay;Off;Relay;1\n"]
+
+
+def test_gui_strip_jtag_button_connects_then_disconnects(env, qtbot):
+    w = env.window
+    ui = w.ui
+    ui.checkBox_benchEnabled.setChecked(True)
+    ui.pushButton_benchJtag.click()
+    qtbot.waitUntil(lambda: ui.pushButton_benchJtag.text() == "JTAG CH-D", timeout=3000)
+    assert ui.pushButton_benchJtag.property("state") == "on"
     qtbot.waitUntil(lambda: not w.tools_busy(), timeout=3000)
-    ui.action_jtagDisconnect.trigger()
-    qtbot.waitUntil(lambda: ui.label_benchJtag.text().startswith("JTAG disconnected (sent "), timeout=3000)
-    assert ui.label_benchJtagDot.property("state") == "off"
+    ui.pushButton_benchJtag.click()
+    qtbot.waitUntil(lambda: ui.pushButton_benchJtag.text() == "JTAG OFF", timeout=3000)
+    assert ui.pushButton_benchJtag.property("state") == "off"
+    assert lines(env)[-1] == "SwitchDebugger6Sensor4Relay;Off_All;Sensor;_\n"
 
 
 def test_gui_strip_failed_command_shows_unknown(env, qtbot, monkeypatch):
@@ -206,18 +224,22 @@ def test_gui_strip_failed_command_shows_unknown(env, qtbot, monkeypatch):
     monkeypatch.setattr(bench_switch, "send_tcp", refuse)
     ui = env.window.ui
     ui.checkBox_benchEnabled.setChecked(True)
-    ui.action_jtagConnect.trigger()
+    ui.pushButton_benchJtag.click()
     qtbot.waitUntil(lambda: not env.window.tools_busy(), timeout=3000)
-    assert ui.label_benchJtag.text() == "JTAG unknown"
+    assert ui.pushButton_benchJtag.text() == "JTAG ?"
+    assert ui.pushButton_benchJtag.property("state") == "unknown"
 
 
-def test_gui_strip_buttons_are_off_while_flashing(env):
+def test_gui_strip_buttons_are_off_while_flashing_or_switching(env, qtbot):
     w = env.window
     ui = w.ui
     ui.checkBox_benchEnabled.setChecked(True)
     w.flash_active = lambda: True
     w._update_flash_controls()
-    assert not ui.pushButton_benchPowerCycle.isEnabled() and not ui.toolButton_benchJtag.isEnabled()
+    assert not ui.pushButton_benchPower.isEnabled() and not ui.pushButton_benchJtag.isEnabled()
     w.flash_active = lambda: False  # closeEvent would ask otherwise
     w._update_flash_controls()
-    assert ui.pushButton_benchPowerCycle.isEnabled()
+    assert ui.pushButton_benchPower.isEnabled()
+    ui.pushButton_benchPower.click()
+    assert ui.pushButton_benchPower.text() == "Power\u2026" and not ui.pushButton_benchJtag.isEnabled()
+    qtbot.waitUntil(lambda: ui.pushButton_benchJtag.isEnabled(), timeout=3000)

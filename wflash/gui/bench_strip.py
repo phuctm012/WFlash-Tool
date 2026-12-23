@@ -1,23 +1,22 @@
-"""Mixin: the bench strip on the Flash tab (mockup artboard 16, user, 2026-11-15).
+"""Mixin: the bench strip on the Flash tab (mockup artboards 22-23, user, 2026-12-23).
 
-Shown only while bench control is on in Setting. It names the bench and ECU, shows the power and
-JTAG state, and holds Power-cycle ECU and the JTAG menu (the same actions as Tools).
+Shown only while bench control is on in Setting. It names the bench and ECU and holds two buttons,
+Power and JTAG, that are the state as well: green on, red off, grey unknown. A press switches it;
+unknown counts as off, so the first press turns it on (the safe way: power on, JTAG connected).
+Power-cycle ECU stays in the Tools menu. Every switch is logged with its time in Information.
 
-What the dots can know:
-- Switch Debugger (benches 2, 3, 5) never reports its state, so a dot is the last command WFlash
-  sent, with its time and "not read back". Grey until WFlash has sent one since it started.
+What the buttons can know:
+- Switch Debugger (benches 2, 3, 5) never reports its state, so a button shows the last command
+  WFlash sent. Grey until WFlash has sent one since it started or the bench or ECU changed.
 - The USB relay board (benches 1, 4) is read back: after every switch, and when the strip is shown
-  or the bench changes (a short "tools-" worker), so its power dot says "read".
+  or the bench changes (a short "tools-" worker), so its Power button has its colour at once.
 
 Host contract: `self.ui`, `self.settings`, `self._workers`, `self._closing`, `self.flash_active()`,
-`self.tools_busy()`, `self.power_cycle_ecu`, `TOOLS_PREFIX` users in menu_actions.
+`self.tools_busy()`, and from menu_actions `switch_bench_power`, `connect_jtag`, `disconnect_jtag`.
 """
 from __future__ import annotations
 
-import time
 from functools import partial
-
-from PySide6.QtWidgets import QMenu
 
 from wflash.core.bench_switch import USB_RELAY, BenchConfig, power_of
 from wflash.core.logging_setup import get_logger
@@ -32,34 +31,40 @@ UNKNOWN, ON, OFF, BUSY = "unknown", "on", "off", "busy"
 
 class BenchStripMixin:
     def _init_bench_strip(self) -> None:
-        ui = self.ui
-        # (state, text after "Power"/"JTAG", "HH:MM", read back from the hardware)
-        self._bench_power = (UNKNOWN, "", "", False)
-        self._bench_jtag = (UNKNOWN, "", "", False)
-        menu = QMenu(ui.toolButton_benchJtag)  # built on the GUI thread; Designer cannot attach a menu
-        menu.addAction(ui.action_jtagConnect)
-        menu.addAction(ui.action_jtagDisconnect)
-        ui.toolButton_benchJtag.setMenu(menu)
-        ui.pushButton_benchPowerCycle.clicked.connect(self.power_cycle_ecu)
+        self._bench_power = UNKNOWN
+        self._bench_jtag = UNKNOWN
+        self.ui.pushButton_benchPower.clicked.connect(self.toggle_bench_power)
+        self.ui.pushButton_benchJtag.clicked.connect(self.toggle_bench_jtag)
         self.refresh_bench_strip()
 
     # -- state ---------------------------------------------------------------------
     def bench_forget(self) -> None:
         """Bench or ECU changed: what was sent to the old one says nothing about the new one."""
-        self._bench_power = (UNKNOWN, "", "", False)
-        self._bench_jtag = (UNKNOWN, "", "", False)
+        self._bench_power = UNKNOWN
+        self._bench_jtag = UNKNOWN
         self.refresh_bench_strip()
 
-    def bench_note_power(self, state: str, read_back: bool | None = None) -> None:
-        if read_back is None:
-            read_back = power_of(self.settings.bench_name) == USB_RELAY
-        self._bench_power = (state, "", time.strftime("%H:%M"), read_back)
+    def bench_note_power(self, state: str) -> None:
+        self._bench_power = state
         self.refresh_bench_strip()
 
     def bench_note_jtag(self, state: str) -> None:
-        port = self.settings.bench_config().jtag_port if state == ON else ""
-        self._bench_jtag = (state, port, time.strftime("%H:%M"), False)
+        self._bench_jtag = state
         self.refresh_bench_strip()
+
+    # -- the two buttons -------------------------------------------------------------
+    def toggle_bench_power(self, *_args) -> None:
+        """On -> off; off or unknown -> on."""
+        if self._bench_power != BUSY:
+            self.switch_bench_power(self._bench_power != ON)
+
+    def toggle_bench_jtag(self, *_args) -> None:
+        if self._bench_jtag == BUSY:
+            return
+        if self._bench_jtag == ON:
+            self.disconnect_jtag()
+        else:
+            self.connect_jtag()
 
     # -- view ----------------------------------------------------------------------
     def refresh_bench_strip(self) -> None:
@@ -69,12 +74,12 @@ class BenchStripMixin:
         if not s.bench_enabled:
             return
         ui.label_benchStripName.setText(f"{s.bench_name} · ECU {s.bench_ecu}")
-        state, _extra, when, read_back = self._bench_power
-        ui.label_benchPower.setText(_power_text(state, when, read_back))
-        _dot(ui.label_benchPowerDot, state)
-        state, port, when, _read = self._bench_jtag
-        ui.label_benchJtag.setText(_jtag_text(state, port, when))
-        _dot(ui.label_benchJtagDot, state)
+        try:
+            port = s.bench_config().jtag_port
+        except Exception:  # noqa: BLE001 - a wrong setting is reported when a command is sent
+            port = ""
+        _show(ui.pushButton_benchPower, power_text(self._bench_power), self._bench_power)
+        _show(ui.pushButton_benchJtag, jtag_text(self._bench_jtag, port), self._bench_jtag)
 
     # -- USB relay read-back (benches 1 and 4) ---------------------------------------
     def read_bench_power(self, *_args) -> None:
@@ -93,15 +98,14 @@ class BenchStripMixin:
 
     def _on_bench_power_read(self, _key: str, powered: bool) -> None:
         if not self._closing:
-            self.bench_note_power(ON if powered else OFF, read_back=True)
+            self.bench_note_power(ON if powered else OFF)
 
     def _on_bench_power_read_failed(self, _key: str, exc: BaseException) -> None:
         if self._closing:
             return
         hint = getattr(exc, "hint", "")
         log.warning("Could not read the USB relay: %s%s", exc, f" (hint: {hint})" if hint else "")
-        self._bench_power = (UNKNOWN, "", "", False)
-        self.refresh_bench_strip()
+        self.bench_note_power(UNKNOWN)
 
 
 def _read_power(config: BenchConfig, _ctx: WorkerContext) -> bool:
@@ -111,23 +115,18 @@ def _read_power(config: BenchConfig, _ctx: WorkerContext) -> bool:
     return bool(mask & (1 << (config.power_relay - 1)))  # relay on = power on (benches 1 and 4)
 
 
-def _power_text(state: str, when: str, read_back: bool) -> str:
-    if state == BUSY:
-        return "Power-cycling…"
-    if state == UNKNOWN:
-        return "Power unknown"
-    return f"Power {state} ({'read' if read_back else 'sent'} {when}{'' if read_back else ', not read back'})"
+def power_text(state: str) -> str:
+    return {ON: "Power ON", OFF: "Power OFF", BUSY: "Power\u2026"}.get(state, "Power ?")
 
 
-def _jtag_text(state: str, port: str, when: str) -> str:
-    if state == BUSY:
-        return "JTAG switching…"
-    if state == UNKNOWN:
-        return "JTAG unknown"
-    what = f"CH-{port} connected" if state == ON else "disconnected"
-    return f"JTAG {what} (sent {when})"
+def jtag_text(state: str, port: str) -> str:
+    if state == ON:
+        return f"JTAG CH-{port}" if port else "JTAG ON"
+    return {OFF: "JTAG OFF", BUSY: "JTAG\u2026"}.get(state, "JTAG ?")
 
 
-def _dot(label, state: str) -> None:
-    label.setProperty("state", state)
-    repolish(label)
+def _show(button, text: str, state: str) -> None:
+    """The colour comes from the stylesheet's [state] rules; busy shows grey until the switch is done."""
+    button.setText(text)
+    button.setProperty("state", state if state in (ON, OFF) else UNKNOWN)
+    repolish(button)

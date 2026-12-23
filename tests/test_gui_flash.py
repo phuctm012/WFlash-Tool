@@ -134,7 +134,7 @@ def test_gui_flash_history_row_names_each_part(env, qtbot):
     row = history_rows()[-1]
     assert row["result"] == "Done" and row["profile"] == "SAF85xx_Radar"
     assert row["app"] == f"FFI: Local {FFI_FILE}" and row["app_mode"] == "Local"
-    assert row["cal"] == f"CAL: Next to workspace {CAL_FILE}"
+    assert row["cal"] == f"CAL: Workspace {CAL_FILE}"
 
 
 def test_gui_flash_fills_the_debug_bundle_source(env, qtbot):

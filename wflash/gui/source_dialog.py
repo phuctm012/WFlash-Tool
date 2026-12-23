@@ -1,8 +1,8 @@
 """Choose… popup: the source of one part of the Program Files table (spec 2026-12-21, 3.2).
 
 FFI, BM, FBL and HPS choose From checked-out commit, Manual (a job found on GitLab by branch/tag
-or by commit hash) or Local (a file on this PC); CAL chooses Next to workspace or Local. FFI also
-chooses the build variant. OK hands the choice to the part's PartController (or, for CAL, to the
+or by commit hash) or Local (a file on this PC); CAL chooses Workspace (the .sre next to the
+.xjrf) or Local. FFI also chooses the build variant (not on Local: the file is chosen by hand). OK hands the choice to the part's PartController (or, for CAL, to the
 settings); Cancel changes nothing. The offset is never shown here: it is edited on the row.
 
 Host contract (MainWindow from Task 13; tests use HostWindow + PartRowsMixin): parts, profile,
@@ -43,21 +43,22 @@ WORKER_PREFIX = "source-"
 DIALOG_CLOSE_TIMEOUT_S = 10.0
 SHORT = 8
 JOB_COLUMN, COMMIT_COLUMN, FINISHED_COLUMN = range(3)
-WORKSPACE_TEXT = "Next to workspace"
+WORKSPACE_TEXT = "Workspace"
 NO_VALUE = "-"
 
 
 def pipeline_text(part: PartController) -> tuple[str, str]:
-    """(short text, full status) of the part's pipeline: "✓ success", "⏳ Running", "✗ <status>"."""
+    """(short text, full status) of the part's pipeline: "✓ success", "Running", "✗ <status>".
+    Only ✓ and ✗ are symbols (user, 2026-12-23); everything else is a word."""
     if part.source != COMMIT:
         return NO_VALUE, ""
     row = part.program_row(False, None)
     if row.state is State.READY:
         return "\u2713 success", part.status
     if row.state is State.WAITING:
-        return "\u23f3 Running", row.problem
+        return "Running", row.problem
     if row.state is State.LOADING:
-        return "\u2b07 Loading", row.problem
+        return "Downloading\u2026", row.problem
     if row.state is State.NOT_SET or not row.problem:
         return NO_VALUE, ""
     return f"\u2717 {row.problem.split('. ')[0].rstrip('.')}", row.problem
@@ -79,6 +80,7 @@ class SourceDialog(QDialog):
         self._latest: dict[str, str] = {}  # kind of request -> key of the newest one
         self._job_rows: list[JobRow] = []
         self._choice: tuple[str, str, str] | None = None  # Manual: (project, commit, ref)
+        self._has_builds = False
 
         header = self.ui.tableWidget_jobs.horizontalHeader()
         for column in (JOB_COLUMN, COMMIT_COLUMN):
@@ -128,7 +130,7 @@ class SourceDialog(QDialog):
         if current is not None:
             combo.setCurrentIndex(combo.findText(current.name))
         combo.blockSignals(False)
-        self.ui.widget_build.setVisible(bool(builds))
+        self._has_builds = bool(builds)  # shown on every page but Local (_show_page)
 
         self._reset_manual()
         self._set_error("")
@@ -268,6 +270,8 @@ class SourceDialog(QDialog):
     def _show_page(self) -> None:
         page = self._page()
         self.ui.stackedWidget_source.setCurrentWidget(page)
+        # Local needs no build variant: the file is chosen by hand. The saved variant is kept.
+        self.ui.widget_build.setVisible(self._has_builds and page is not self.ui.page_local)
         find = self.ui.page_findRef if self.ui.radioButton_findRef.isChecked() else self.ui.page_findCommit
         self.ui.stackedWidget_find.setCurrentWidget(find)
         if page is self.ui.page_manual and self.ui.radioButton_findRef.isChecked() and self.ui.comboBox_ref.count() == 0:
@@ -476,7 +480,7 @@ class SourceDialog(QDialog):
         fields = [commit.short_id or commit.id[:SHORT], commit.title, ", ".join(branches)]
         text = " \u00b7 ".join(f for f in fields if f)
         if not_ready is not None:  # OK stays allowed: the part then waits for the pipeline
-            text += f"\n\u23f3 {error_text(not_ready)}"
+            text += f"\n{error_text(not_ready)}"
         self.ui.label_findResult.setText(text)
         ref = rows[0].ref if rows else (branches[0] if branches else "")
         # Editing the project drops this result (rule 4), so the field still names its project.
@@ -509,7 +513,7 @@ class SourceDialog(QDialog):
             self._choice = None
         self._update_controls()
 
-    # -- Local / Next to workspace -----------------------------------------------------------
+    # -- Local / Workspace -----------------------------------------------------------
     def browse_local(self, *_args) -> None:
         current = self.ui.lineEdit_localFile.text().strip()
         path, _filter = QFileDialog.getOpenFileName(
@@ -567,7 +571,7 @@ class SourceDialog(QDialog):
             if page is self.ui.page_local:
                 host.settings.part_local[key] = local
             host._save_settings()
-            log.info("CAL source: %s", local if page is self.ui.page_local else "next to the workspace")
+            log.info("CAL source: %s", local if page is self.ui.page_local else "workspace (next to the .xjrf)")
             return
         project = self.ui.lineEdit_project.text()
         same_project = (project.strip() or part.default_project()) == part.project
