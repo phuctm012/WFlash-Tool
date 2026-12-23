@@ -885,7 +885,7 @@ Build lại exe (hoặc `python main.py`) từ nhánh `main` (đã gộp `feat/p
 
 **Bước 1 và 2 làm trên một BẢN COPY của workspace** (copy cả thư mục chứa `.xjrf`, mở bản copy trong winIDEA). Bản gốc chỉ dùng khi bước 1 đã đạt.
 
-1. **Load to winIDEA (không ghi flash).** Chọn nguồn cho các part (Choose…): FFI và BM, FBL, HPS lấy từ commit hoặc Manual, CAL "Next to workspace", thêm một file local. Tick vài dòng. Bấm **Load to winIDEA**. Mong đợi:
+1. **Load to winIDEA (không ghi flash).** Chọn nguồn cho các part (Choose…): FFI và BM, FBL, HPS lấy từ commit hoặc Manual, CAL "Workspace" (trên `main` cũ: "Next to workspace"), thêm một file local. Tick vài dòng. Bấm **Load to winIDEA**. Mong đợi:
    - Step ghi "Loaded into winIDEA", không có dòng "Programming" trong log.
    - Trong winIDEA, *Hardware → Winbond W25Q64JW SPI*: danh sách Download Files đúng thứ tự và tick của bảng (kể cả dòng thêm mới, và các dòng thừa đã bị xoá); mỗi `.bin` đúng offset.
    - *Symbol Files* của `App_M7`: đúng các ELF của bảng; `App_BBE` và `App_A53` không đổi. Mở một dòng symbol mới thêm vào: các tuỳ chọn ELF (`Load code from: Program Headers - Virtual`) giống file `App_M7` cũ.
@@ -900,3 +900,16 @@ Build lại exe (hoặc `python main.py`) từ nhánh `main` (đã gộp `feat/p
 
 Gửi lại: debug bundle (có danh sách trước và sau), file `.json` trong `winidea_backups`, và ảnh *Hardware → Winbond* sau bước 1.
 
+## Vòng 25: giao diện sau lần dùng đầu (nhánh `feat/ui-polish`)
+
+Không ghi flash. Chạy `python main.py` từ nhánh `feat/ui-polish` (hoặc từ `main` sau khi gộp). Có thể làm cùng buổi với Vòng 24. Mọi điểm dưới đây mới chỉ thấy trên macOS; Windows 11 vẽ bảng và nút khác macOS nên cần xem tận mắt, ở cả 100 % và 125–150 % scaling.
+
+1. **Bảng Program Files.** Nút **Choose…** hiện đủ chữ ở mọi dòng; cột File chiếm phần còn lại; tên file dài bị cắt ở giữa (`…`), rê chuột thấy đường dẫn đầy đủ. CAL ghi "Workspace".
+2. **Màu ô File.** Xanh lá: file sẵn sàng. Vàng: đang tải (có chữ và %, ví dụ "Downloading build artifact (bf968420)… 42 %") hoặc đang chờ pipeline. Xám nhạt: Not set. Đỏ: có vấn đề, lý do ghi trong ô. Bỏ tick một dòng: màu vẫn giữ theo trạng thái file. Cột Build không còn ⏳ hay ⬇, chỉ có commit ngắn, ✓ hoặc ✗.
+3. **Chọn một dòng.** Dòng được chọn chỉ có nền nhạt; **không** còn vạch xanh ở mép trái mỗi ô (Windows 11). Nếu vạch vẫn còn, gửi ảnh: cách sửa bằng QSS chưa được thấy trên Windows.
+4. **Nút Load to winIDEA** ghi trên hai dòng, đủ chữ.
+5. **Dải bench** (bật Bench power and JTAG trong Setting): chỉ có `Bench N · ECU M`, nút **Power ?** và **JTAG ?** màu xám. Bấm Power: nút thành "Power ON" xanh (log ghi lệnh đã gửi); bấm lần nữa: "Power OFF" đỏ, không hỏi lại. Bấm JTAG: "JTAG CH-x" xanh; bấm lần nữa: "JTAG OFF" đỏ. Tools → Power-cycle ECU vẫn có và làm nút Power xanh khi xong. Trong lúc flash, hai nút bị khoá. Trên Bench 1 hoặc 4, nút Power theo trạng thái đọc từ bo USB relay. Lưu ý: bấm Power OFF là **tắt nguồn ECU thật**; bật lại bằng cách bấm lần nữa.
+6. **Popup Choose… trang From checked-out commit**: không còn nút Checkout… và popup Checkout riêng. Trang có Repository, dòng "Checked out", Pipeline, rồi Branch + Fetch, bảng commit (commit đang đứng in đậm) và nút **Checkout** ở dưới. Chọn commit khác, bấm Checkout: chạy ngay, dòng của part trên bảng tự tải lại theo commit mới. Repo có thay đổi chưa commit: nút Checkout tắt và có dòng đỏ giải thích. Chọn `origin/<branch>` và commit trên cùng: nút ghi **Pull changes**.
+7. **Trang Local** không có Build variant, và popup co lại vừa trang (không còn khoảng trống lớn). Quay lại From checked-out commit: popup cao lại và Build variant hiện lại (FFI).
+
+Gửi lại: ảnh tab Flash (sáng và tối, View → Dark mode) có một dòng đang tải, ảnh dải bench ở ba màu, ảnh popup Choose… ở trang commit và trang Local.
