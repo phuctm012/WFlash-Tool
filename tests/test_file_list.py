@@ -15,8 +15,10 @@ def test_order_kept_unticked_disabled_and_no_path_skipped():
     progs = [row("a", "/x/a.s3", offset=None), row("b", "/x/b.s3", ticked=False), row("c", None, ticked=False)]
     syms = [row("sym:a", "/x/a.elf"), row("sym:b", "/x/b.elf", ticked=False), row("sym:c", None, ticked=False)]
     fl = build_file_list(progs, syms)
-    assert [(d.path, d.enabled, d.offset) for d in fl.downloads] == [("/x/a.s3", True, 0), ("/x/b.s3", False, 0)]
-    assert [(s.path, s.load) for s in fl.symbols] == [("/x/a.elf", True), ("/x/b.elf", False)]
+    # str(Path): the separator is the platform's (a backslash on Windows), as winIDEA gets it
+    assert [(d.path, d.enabled, d.offset) for d in fl.downloads] == [
+        (str(Path("/x/a.s3")), True, 0), (str(Path("/x/b.s3")), False, 0)]
+    assert [(s.path, s.load) for s in fl.symbols] == [(str(Path("/x/a.elf")), True), (str(Path("/x/b.elf")), False)]
 
 
 def test_offset_is_written():
