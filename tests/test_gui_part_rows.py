@@ -120,7 +120,7 @@ def test_gui_rows_parts_in_profile_order(qtbot, env):
     window = open_window(qtbot, env, ticks={})
     assert [r.label for r in window.program_rows()] == ["FFI", "CAL", "BM", "FBL", "HPS"]
     assert column(window, PART) == ["FFI", "CAL", "BM", "FBL", "HPS"]
-    assert column(window, SOURCE) == ["Not set", "Next to workspace", "Not set", "Not set", "Not set"]
+    assert column(window, SOURCE) == ["Not set", "Workspace", "Not set", "Not set", "Not set"]
     assert column(window, PART, "symbol") == ["App", "BM", "FBL", "HPS"]
     assert window.ui.tableWidget_symbolFiles.item(0, 2).text() == "FFI"  # Follows
     assert window.ui.tableWidget_programFiles.cellWidget(0, CHOOSE).text() == "Choose\u2026"
@@ -430,3 +430,73 @@ def test_gui_rows_locked_while_flashing(qtbot, env):
     assert not window.ui.pushButton_addLocalProgram.isEnabled()
     assert not cell(window, 1, TICK).flags() & Qt.ItemFlag.ItemIsUserCheckable
     assert not cell(window, 1, OFFSET).flags() & Qt.ItemFlag.ItemIsEditable
+
+
+# -- polish of 2026-12-23: File cell colour and text, no icons but \u2713 and \u2717, Choose… width ----------
+def file_colour(window, row, table="program"):
+    return cell(window, row, FILE if table == "program" else 3, table).background().color().name()
+
+
+def test_gui_rows_file_cell_colour_follows_the_state(qtbot, env, tmp_path, monkeypatch):
+    gone = tmp_path / "gone.s3"
+    gone.write_bytes(b"x")
+    window = open_window(qtbot, env, ticks={"cal": True})
+    add_local(window, monkeypatch, gone)
+    gone.unlink()
+    window.part_rows_window_activated()
+    theme = current_theme()
+    assert file_colour(window, 1) == theme["file_ok"]  # CAL next to the workspace
+    assert file_colour(window, 0) == theme["file_none"] and cell(window, 0, FILE).text() == "\u2014"  # FFI not set
+    assert file_colour(window, 5) == theme["file_bad"]
+    assert cell(window, 5, FILE).text() == "gone.s3" and cell(window, 5, FILE).toolTip() == f"File not found: {gone}"
+
+
+def test_gui_rows_failed_row_says_why_in_the_file_cell(qtbot, env):
+    (env["workspace"].parent / "RAD_SUZ05_CAL_T008_Y.sre").write_text("S1")
+    window = open_window(qtbot, env, ticks={"cal": True})
+    assert cell(window, 1, FILE).text() == "2 CAL files next to the workspace; choose Local."
+    assert file_colour(window, 1) == current_theme()["file_bad"]
+
+
+def test_gui_rows_loading_row_shows_its_download_and_the_commit_without_icons(qtbot, env, tmp_path):
+    from wflash.core.file_list import Row
+    loading = Row("bm", "BM", None, False, State.LOADING, commit="bf968420", problem="Downloading build artifact (bf968420)\u2026 42 %")
+    waiting = Row("fbl", "FBL", None, False, State.WAITING, commit="7b6a743f", problem="Waiting for pipeline: build is running\u2026")
+    assert part_rows.build_text(loading) == "bf968420" and part_rows.build_text(waiting) == "7b6a743f"
+    assert part_rows.file_text(loading)[0] == loading.problem and part_rows.file_text(waiting)[0] == waiting.problem
+    for state in State:
+        text = part_rows.build_text(Row("x", "X", tmp_path / "f.bin", False, state, commit="abc"))
+        assert "\u23f3" not in text and "\u2b07" not in text
+
+    window = open_window(qtbot, env, ticks={})
+    part = window.parts["ffi"]
+    part._on_progress(42, "Downloading build artifact (bf968420)")
+    assert part.loading_text() == "Downloading build artifact (bf968420)\u2026 42 %"
+    part._on_progress(None, "Downloading build artifact (bf968420)")
+    assert part.loading_text() == "Downloading build artifact (bf968420)\u2026"
+
+
+def test_gui_rows_refresh_loading_cells_changes_only_loading_rows(qtbot, env, monkeypatch):
+    window = open_window(qtbot, env, ticks={})
+    part = window.parts["ffi"]
+    monkeypatch.setattr(part, "source", "manual")
+    monkeypatch.setattr(part, "loading", lambda: True)
+    window.rebuild_part_rows()
+    assert window._shown_programs[0].state is State.LOADING
+    assert file_colour(window, 0) == current_theme()["file_wait"]
+    redraws = []
+    monkeypatch.setattr(window, "schedule_part_rows", lambda: redraws.append(1))
+    part._on_progress(7, "Downloading build artifact (26c454e7)")
+    window.refresh_loading_cells()
+    assert cell(window, 0, FILE).text() == "Downloading build artifact (26c454e7)\u2026 7 %"
+    assert cell(window, 1, FILE).text() == CAL_NAME  # CAL untouched
+    assert redraws == []  # no itemChanged round trip
+
+
+def test_gui_rows_choose_column_fits_its_button(qtbot, env):
+    window = open_window(qtbot, env, ticks={})
+    table = window.ui.tableWidget_programFiles
+    button = table.cellWidget(0, CHOOSE)
+    button.ensurePolished()
+    assert table.columnWidth(CHOOSE) >= button.sizeHint().width()
+    assert table.textElideMode() == Qt.TextElideMode.ElideMiddle

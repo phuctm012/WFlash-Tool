@@ -112,6 +112,13 @@ QTableWidget {
 QTableWidget::item {
     padding: 3px;
 }
+/* A background here makes the stylesheet draw selected cells itself: Windows 11's own style
+   would draw an accent bar at the left of every selected cell (2026-12-23). */
+QTableWidget::item:selected {
+    background-color: #e7f3f1;
+    color: #1a1a1a;
+    border: none;
+}
 QHeaderView {
     background-color: #e7f3f1;
 }

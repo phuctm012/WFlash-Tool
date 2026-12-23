@@ -49,15 +49,19 @@
         </property>
         <property name="maximumSize">
          <size>
-          <width>110</width>
+          <width>90</width>
           <height>70</height>
          </size>
         </property>
         <property name="text">
-         <string>Load to winIDEA</string>
+         <string>Load to
+winIDEA</string>
         </property>
         <property name="toolTip">
          <string>Write the file lists into winIDEA without programming.</string>
+        </property>
+        <property name="accessibleName">
+         <string>Load to winIDEA</string>
         </property>
        </widget>
       </item>

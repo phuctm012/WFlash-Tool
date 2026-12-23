@@ -80,7 +80,7 @@ class Ui_MainWindow(object):
         self.pushButton_loadWinidea = QPushButton(self.centralWidget_main)
         self.pushButton_loadWinidea.setObjectName(u"pushButton_loadWinidea")
         self.pushButton_loadWinidea.setMinimumSize(QSize(90, 70))
-        self.pushButton_loadWinidea.setMaximumSize(QSize(110, 70))
+        self.pushButton_loadWinidea.setMaximumSize(QSize(90, 70))
 
         self.horizontalLayout_flashHeader.addWidget(self.pushButton_loadWinidea)
 
@@ -662,10 +662,14 @@ class Ui_MainWindow(object):
         self.action_about.setText(QCoreApplication.translate("MainWindow", u"About WFlash", None))
         self.pushButton_flash.setText(QCoreApplication.translate("MainWindow", u"Flash", None))
         self.pushButton_flash.setProperty(u"state", QCoreApplication.translate("MainWindow", u"idle", None))
-        self.pushButton_loadWinidea.setText(QCoreApplication.translate("MainWindow", u"Load to winIDEA", None))
+        self.pushButton_loadWinidea.setText(QCoreApplication.translate("MainWindow", u"Load to\n"
+"winIDEA", None))
 #if QT_CONFIG(tooltip)
         self.pushButton_loadWinidea.setToolTip(QCoreApplication.translate("MainWindow", u"Write the file lists into winIDEA without programming.", None))
 #endif // QT_CONFIG(tooltip)
+#if QT_CONFIG(accessibility)
+        self.pushButton_loadWinidea.setAccessibleName(QCoreApplication.translate("MainWindow", u"Load to winIDEA", None))
+#endif // QT_CONFIG(accessibility)
         self.label_flashStats.setText(QCoreApplication.translate("MainWindow", u"ETA: -- | Speed: --", None))
         self.label_step.setText(QCoreApplication.translate("MainWindow", u"Step: Idle", None))
         self.label_benchStripName.setText(QCoreApplication.translate("MainWindow", u"Bench 2 \u00b7 ECU 1", None))

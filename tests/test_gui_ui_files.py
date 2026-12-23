@@ -139,7 +139,8 @@ def test_gui_generated_modules_import(qapp):
     assert ui.action_restoreFiles.text() == "Restore winIDEA files…"
     assert ui.label_step.text() == "Step: Idle"
     assert ui.pushButton_flash.minimumSize().width() == 90 and ui.pushButton_flash.maximumSize().height() == 70
-    assert ui.pushButton_loadWinidea.text() == "Load to winIDEA"
+    assert ui.pushButton_loadWinidea.text() == "Load to\nwinIDEA"  # two lines: never cut (2026-12-23)
+    assert ui.pushButton_loadWinidea.accessibleName() == "Load to winIDEA"
     assert not ui.progressBar_flash.isTextVisible()
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QAbstractItemView

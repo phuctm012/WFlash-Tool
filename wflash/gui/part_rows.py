@@ -45,8 +45,8 @@ log = get_logger("ui.rows")
 TICK, PART, SOURCE, FILE, BUILD, OFFSET, CHOOSE = range(7)
 S_TICK, S_PART, S_FOLLOWS, S_FILE, S_BUILD = range(5)
 
-WORKSPACE = "workspace"  # CAL source "Next to workspace"; LOCAL is shared with the parts
-SOURCE_TEXT = {COMMIT: "From checked-out commit", MANUAL: "Manual", LOCAL: "Local", WORKSPACE: "Next to workspace"}
+WORKSPACE = "workspace"  # CAL source: the .sre next to the workspace; LOCAL is shared with the parts
+SOURCE_TEXT = {COMMIT: "From checked-out commit", MANUAL: "Manual", LOCAL: "Local", WORKSPACE: "Workspace"}
 NOT_SET_SOURCE = "Not set"
 CHOOSE_TEXT = "Choose\u2026"
 NOT_LOADED_NOTE = " \u00b7 not loaded into winIDEA yet"
@@ -56,6 +56,10 @@ DEFAULT_TICKS = {"ffi": True, "sym:ffi": True, "cal": True}
 PROGRAM_FILTER = "Program files (*.s3 *.srec *.s19 *.sre *.mot *.bin *.cara *.hex)"
 SYMBOL_FILTER = "Symbol files (*.elf)"
 OFFSET_ALPHA = 70
+CHOOSE_MARGIN = 12  # px around the Choose… button in its column
+# File cell colour by row state (theme tokens): green ready, yellow on its way, grey not set, red a problem.
+FILE_TOKEN = {State.READY: "file_ok", State.LOADING: "file_wait", State.WAITING: "file_wait",
+              State.NOT_SET: "file_none", State.MISSING: "file_bad", State.FAILED: "file_bad"}
 
 
 def format_offset(value: int | None) -> str:
@@ -74,17 +78,26 @@ def parse_offset(text: str) -> int | None:
 
 
 def build_text(row: Row) -> str:
+    """Only \u2713 and \u2717 are symbols; a part on its way shows the commit it is getting."""
     if row.state is State.READY:
         return f"{row.commit} \u2713" if row.commit else NO_SYMBOL
-    if row.state is State.WAITING:
-        return "\u23f3"
-    if row.state is State.LOADING:
-        return "\u2b07"
+    if row.state in (State.LOADING, State.WAITING):
+        return row.commit
     if row.state is State.MISSING and row.path is not None:
         return "\u2717 not found"
     if row.state is State.NOT_SET:
         return NO_SYMBOL
     return "\u2717 \u2026"
+
+
+def file_text(row: Row) -> tuple[str, str]:
+    """(text, tooltip) of the File cell: the file name, else what the row is doing or what is wrong."""
+    if row.path is not None:
+        tip = f"File not found: {row.path}" if row.state is State.MISSING else str(row.path)
+        return row.path.name, tip
+    if row.state is State.NOT_SET:
+        return NO_SYMBOL, row.problem
+    return row.problem, row.problem
 
 
 def _last_segment(pattern: str) -> str:
@@ -143,6 +156,7 @@ class PartRowsMixin:
 
         programs, symbols = self.ui.tableWidget_programFiles, self.ui.tableWidget_symbolFiles
         for table, stretch in ((programs, FILE), (symbols, S_FILE)):
+            table.setTextElideMode(Qt.TextElideMode.ElideMiddle)  # a long path keeps both ends
             header = table.horizontalHeader()
             for col in range(table.columnCount()):
                 mode = QHeaderView.ResizeMode.Stretch if col == stretch else QHeaderView.ResizeMode.ResizeToContents
@@ -353,6 +367,7 @@ class PartRowsMixin:
         locked = self.flash_active()
         self._fill_table(self.ui.tableWidget_programFiles, programs, self._fill_program_row, locked)
         self._fill_table(self.ui.tableWidget_symbolFiles, symbols, self._fill_symbol_row, locked)
+        self._fit_choose_column()
         for button in (self.ui.pushButton_addLocalProgram, self.ui.pushButton_addLocalSymbol):
             button.setEnabled(not locked and self.profile is not None)
         reason = block_reason(programs, symbols) if self.profile is not None else ""
@@ -360,6 +375,39 @@ class PartRowsMixin:
         self.ui.label_flashBlocked.setVisible(bool(reason))
         self._update_remove_buttons()
         self._update_flash_controls()
+
+    def _fit_choose_column(self) -> None:
+        """ResizeToContents measures the Choose… buttons before the stylesheet pads them, which cut
+        their text on Windows: size the column from a polished button instead."""
+        table = self.ui.tableWidget_programFiles
+        button = table.cellWidget(0, CHOOSE) if table.rowCount() else None
+        if button is None:
+            return
+        button.ensurePolished()
+        width = button.sizeHint().width() + CHOOSE_MARGIN
+        header = table.horizontalHeader()
+        if header.sectionResizeMode(CHOOSE) is not QHeaderView.ResizeMode.Fixed:
+            header.setSectionResizeMode(CHOOSE, QHeaderView.ResizeMode.Fixed)
+        if header.sectionSize(CHOOSE) != width:
+            table.setColumnWidth(CHOOSE, width)
+
+    def refresh_loading_cells(self, *_args) -> None:
+        """A part's download moved on: only the File cells of loading rows change (no redraw)."""
+        if self._closing:
+            return
+        for table, shown, column in ((self.ui.tableWidget_programFiles, self._shown_programs, FILE),
+                                     (self.ui.tableWidget_symbolFiles, self._shown_symbols, S_FILE)):
+            table.blockSignals(True)  # itemChanged would schedule a whole redraw
+            try:
+                for i, row in enumerate(shown):
+                    part = self.parts.get(row.key.removeprefix("sym:"))
+                    item = table.item(i, column)
+                    if row.state is State.LOADING and part is not None and item is not None and part.loading():
+                        text = part.loading_text()
+                        item.setText(text)
+                        item.setToolTip(text)
+            finally:
+                table.blockSignals(False)
 
     def _fill_table(self, table, rows: list[Row], fill, locked: bool) -> None:
         selected = self._selected_key(table)
@@ -410,8 +458,10 @@ class PartRowsMixin:
         label = self._text_item(row.label)
         label.setData(Qt.ItemDataRole.UserRole, row.key)  # the selection survives a redraw
         table.setItem(i, part, label)
-        name = row.path.name if row.path is not None else ""
-        table.setItem(i, file, self._text_item(name, str(row.path) if row.path is not None else ""))
+        text, tooltip = file_text(row)
+        file_item = self._text_item(text, tooltip)
+        file_item.setBackground(QColor(current_theme()[FILE_TOKEN[row.state]]))
+        table.setItem(i, file, file_item)
         table.setItem(i, build, self._text_item(build_text(row), self._build_tooltip(row)))
 
     def _fill_program_row(self, table, i: int, row: Row, locked: bool) -> None:

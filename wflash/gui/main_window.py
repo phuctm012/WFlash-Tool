@@ -193,7 +193,10 @@ class MainWindow(PartRowsMixin, SourceDialogMixin, FlashMixin, LogPanelMixin, Me
             part.refresh_repo()
 
     def _on_part_progress(self, percent, text: str) -> None:
-        if self._closing or self.flash_active():
+        if self._closing:
+            return
+        self.refresh_loading_cells()  # the part's File cell shows its own percent
+        if self.flash_active():
             return
         self._side_progress = True
         self.show_side_progress(percent, text)
