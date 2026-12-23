@@ -112,6 +112,13 @@ QTableWidget {
 QTableWidget::item {
     padding: 3px;
 }
+/* Choose… in a table row: a margin keeps its border off the cell edges, a small vertical padding
+   keeps it inside the row height (Windows cut its text, 2026-12-23). part_rows.CHOOSE_PADDING_X
+   and CHOOSE_INSET_X must match these numbers. */
+QTableWidget QPushButton {
+    padding: 2px 10px;
+    margin: 2px 4px;
+}
 /* A background here makes the stylesheet draw selected cells itself: Windows 11's own style
    would draw an accent bar at the left of every selected cell (2026-12-23). */
 QTableWidget::item:selected {

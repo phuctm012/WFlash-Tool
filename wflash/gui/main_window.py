@@ -402,6 +402,15 @@ class MainWindow(PartRowsMixin, SourceDialogMixin, FlashMixin, LogPanelMixin, Me
         repolish(self.ui.progressBar_flash)
         log.info("Theme: %s", "dark" if dark else "light")
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        # Fonts and scaling are final only once the window is on a screen: size Choose… again then.
+        self.refit_choose_column()
+        handle = self.windowHandle()
+        if handle is not None and not getattr(self, "_screen_watched", False):
+            self._screen_watched = True
+            handle.screenChanged.connect(self.refit_choose_column)
+
     def changeEvent(self, event) -> None:
         # Coming back to WFlash (from a terminal or an IDE): local files may have gone, a
         # repository may have moved. Never during a flash (part_rows_window_activated checks).

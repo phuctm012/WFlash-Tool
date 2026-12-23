@@ -24,7 +24,7 @@ from functools import partial
 from pathlib import Path, PureWindowsPath
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFontMetrics
 from PySide6.QtWidgets import QFileDialog, QHeaderView, QMenu, QPushButton, QTableWidgetItem
 
 from wflash.core.backups import BackupStore
@@ -56,7 +56,9 @@ DEFAULT_TICKS = {"ffi": True, "sym:ffi": True, "cal": True}
 PROGRAM_FILTER = "Program files (*.s3 *.srec *.s19 *.sre *.mot *.bin *.cara *.hex)"
 SYMBOL_FILTER = "Symbol files (*.elf)"
 OFFSET_ALPHA = 70
-CHOOSE_MARGIN = 12  # px around the Choose… button in its column
+CHOOSE_MARGIN = 16  # px of slack in the Choose… column on top of what the button needs
+CHOOSE_PADDING_X = 10  # the stylesheet's padding of a table button, each side
+CHOOSE_INSET_X = 4 + 1  # its margin plus its border, each side
 # File cell colour by row state (theme tokens): green ready, yellow on its way, grey not set, red a problem.
 FILE_TOKEN = {State.READY: "file_ok", State.LOADING: "file_wait", State.WAITING: "file_wait",
               State.NOT_SET: "file_none", State.MISSING: "file_bad", State.FAILED: "file_bad"}
@@ -376,15 +378,23 @@ class PartRowsMixin:
         self._update_remove_buttons()
         self._update_flash_controls()
 
+    def refit_choose_column(self, *_args) -> None:
+        """On the next loop turn: the window was shown or moved to another screen (fonts, scaling)."""
+        QTimer.singleShot(0, self, self._fit_choose_column)  # dropped if the window is gone
+
     def _fit_choose_column(self) -> None:
         """ResizeToContents measures the Choose… buttons before the stylesheet pads them, which cut
-        their text on Windows: size the column from a polished button instead."""
+        their text on Windows: size the column from a polished button and its text instead. Also run
+        when the window is shown and when it moves to a screen with another scaling."""
         table = self.ui.tableWidget_programFiles
         button = table.cellWidget(0, CHOOSE) if table.rowCount() else None
         if button is None:
             return
         button.ensurePolished()
-        width = button.sizeHint().width() + CHOOSE_MARGIN
+        # The text measured with the button's own font as well: on Windows the hint alone was short.
+        text = QFontMetrics(button.font()).horizontalAdvance(button.text())
+        need = max(button.sizeHint().width(), text + 2 * (CHOOSE_PADDING_X + CHOOSE_INSET_X))
+        width = need + CHOOSE_MARGIN
         header = table.horizontalHeader()
         if header.sectionResizeMode(CHOOSE) is not QHeaderView.ResizeMode.Fixed:
             header.setSectionResizeMode(CHOOSE, QHeaderView.ResizeMode.Fixed)

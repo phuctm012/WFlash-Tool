@@ -2206,3 +2206,19 @@ User (2026-12-23): sau khi bấm Flash, nếu M7_0 STOP và M7_RFE STOP thì fla
 
 - Chỉ trên macOS với `tests/fake_isystem.py` và fake adapter: các test mới hỏng khi bỏ phần sửa (14 failed) và xanh khi có; `pytest -q` 684 passed; `pytest -k thread` 50 passed; `tools/stress_test.py` STRESS_RESULT=PASS (694 checkpoint, 0 cảnh báo threading); `python main.py --adapter fake` mở được (exit 124 do timeout).
 - **Chưa chạy trên ECU**: `begin_program` qua WFlash ở trạng thái M7_0, M7_RFE STOP còn core khác RUN, không reset và không tắt/bật nguồn ngay trước đó. Vòng 26.
+
+## Phase 5.3: nút Choose… vẫn bị khuất chữ trên Windows
+
+Ảnh của user (Windows, 2026-12-23): sau Phase 5.1, nút **Choose…** trên bảng Program Files vẫn bị cắt viền và chữ. Nút chiếm trọn ô, nên chỉ cần cột hẹp hơn vài pixel so với cách Windows vẽ (font Segoe UI, scaling) là phần bên phải bị khuất; cột lại chỉ được đo một lần lúc dựng bảng, trước khi cửa sổ lên màn hình.
+
+### Thay đổi
+
+- **`wflash/resources/style.qss`**, **`style_dark.qss`**: `QTableWidget QPushButton` có `margin: 2px 4px` (viền không dính sát mép ô) và `padding: 2px 10px` (vừa chiều cao dòng).
+- **`wflash/gui/part_rows.py`**: độ rộng cột Choose… là số lớn hơn giữa `sizeHint` của nút và độ rộng chữ đo bằng `QFontMetrics` của chính nút cộng padding, margin, viền (`CHOOSE_PADDING_X`, `CHOOSE_INSET_X`, phải khớp QSS), thêm `CHOOSE_MARGIN` 16 px; `refit_choose_column()` đo lại ở vòng lặp kế tiếp (`QTimer.singleShot` gắn với cửa sổ, tự bỏ khi cửa sổ đã huỷ).
+- **`wflash/gui/main_window.py`**: `showEvent` gọi `refit_choose_column()` và nối `screenChanged` của cửa sổ (chuyển sang màn hình có scaling khác) vào đó.
+- **`tests/test_gui_part_rows.py`**: cột đủ chỗ cho chữ cộng padding; cột bị đo hẹp thì `refit_choose_column()` nới lại.
+
+### Đã kiểm tra
+
+- Chỉ trên macOS: `pytest -q` 685 passed; `pytest -k thread` 50 passed; `tools/stress_test.py` STRESS_RESULT=PASS (695 checkpoint, 0 cảnh báo threading); app mở được (exit 124 do timeout). Ảnh chụp offscreen: nút có đủ bốn cạnh viền, chữ có khoảng trống hai bên.
+- **Chưa thấy trên Windows**: cần xem lại ở 100 % và 125–150 % scaling (Vòng 25, bước 1).
