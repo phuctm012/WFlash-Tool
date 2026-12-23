@@ -500,3 +500,17 @@ def test_gui_rows_choose_column_fits_its_button(qtbot, env):
     button.ensurePolished()
     assert table.columnWidth(CHOOSE) >= button.sizeHint().width()
     assert table.textElideMode() == Qt.TextElideMode.ElideMiddle
+
+
+def test_gui_rows_choose_column_has_room_for_its_text(qtbot, env):
+    from PySide6.QtGui import QFontMetrics
+    from wflash.gui.part_rows import CHOOSE_INSET_X, CHOOSE_PADDING_X
+
+    window = open_window(qtbot, env, ticks={})
+    table = window.ui.tableWidget_programFiles
+    button = table.cellWidget(0, CHOOSE)
+    text = QFontMetrics(button.font()).horizontalAdvance(button.text())
+    assert table.columnWidth(CHOOSE) >= text + 2 * (CHOOSE_PADDING_X + CHOOSE_INSET_X)
+    table.setColumnWidth(CHOOSE, 20)  # as if measured before the fonts were final
+    window.refit_choose_column()
+    qtbot.waitUntil(lambda: table.columnWidth(CHOOSE) > 20, timeout=2000)

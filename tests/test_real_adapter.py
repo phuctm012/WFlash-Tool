@@ -934,3 +934,63 @@ def test_list_calls_work_on_the_data_umi_root(connected, world):
     assert world.options[f"{DATA_UMI_DEVICE}.DownloadFiles[3].Path"] == "C:/x.s3"
     connected.remove_item(DOWNLOADS, 0)
     assert len(connected.read_list(DOWNLOADS)) == 3
+
+
+# User decision (2026-12-23): M7_0 and M7_RFE STOP is programmed at once, whatever the other cores show.
+M7_STOPPED = [("M7_0", 2, "STOP"), ("M7_RFE", 2, "STOP"), ("A53", 2, "STOP"), ("SPT", 5, "IDLE"),
+              ("BBE32EP", 3, "RUN")]  # round 9, the passing flash
+M7_STOPPED_A53_LOST = [("M7_0", 2, "STOP"), ("M7_RFE", 2, "STOP"), ("A53", 1, "NOT ACCESSIBLE"),
+                       ("SPT", 5, "IDLE"), ("BBE32EP", 3, "RUN")]
+
+
+@pytest.mark.parametrize("states, ready", [
+    (FRESH, "ECU just powered on"),
+    (M7_STOPPED, "M7_0 and M7_RFE STOP"),
+    (M7_STOPPED_A53_LOST, "M7_0 and M7_RFE STOP"),
+    (AFTER_RESET, ""),  # M7_RFE RUN
+    (NOT_FRESH, ""),
+    (M7_0_LOST, ""),
+    ([("M7_0", 2, "STOP"), ("A53", 3, "RUN")], ""),  # no M7_RFE: not enough to skip the check
+    ([], ""),
+])
+def test_ready_to_program(states, ready):
+    assert winidea_adapter.ready_to_program([(n, s) for n, s, _t in states]) == ready
+    assert winidea_adapter.ready_to_program_text([(n, t) for n, _s, t in states]) == ready
+
+
+@pytest.mark.parametrize("states", [M7_STOPPED, M7_STOPPED_A53_LOST])
+def test_b1_programs_at_once_when_m7_cores_are_stopped(connected, world, caplog, states):
+    world.cores = list(states)
+    switch = PowerSwitch(world)
+    with caplog.at_level(logging.INFO):
+        connected.download(lambda p, m: None, CancelToken(), 600, power_cycle=switch)
+    assert switch.count == 0 and "reset" not in world.calls
+    assert world.calls.count("begin_program") == 1
+    assert any("M7_0 and M7_RFE STOP: programming without a power cycle" in r.getMessage() for r in caplog.records)
+
+
+def test_without_the_bench_m7_cores_stopped_are_programmed_without_a_reset(connected, world, caplog):
+    world.cores = list(M7_STOPPED_A53_LOST)  # A53 NOT ACCESSIBLE used to mean a reset
+    with caplog.at_level(logging.INFO):
+        connected.download(lambda p, m: None, CancelToken(), 600)
+    assert "reset" not in world.calls and world.calls.count("begin_program") == 1
+    assert any("M7_0 and M7_RFE STOP: programming without a reset" in r.getMessage() for r in caplog.records)
+
+
+def test_b1_programs_when_m7_cores_are_stopped_after_the_power_cycle(connected, world):
+    world.cores = AFTER_RESET
+    switch = PowerSwitch(world, after=M7_STOPPED)
+    connected.download(lambda p, m: None, CancelToken(), 600, power_cycle=switch)
+    assert switch.count == 1 and world.calls.count("begin_program") == 1 and "reset" not in world.calls
+
+
+def test_b1_retry_after_m7_cores_stopped_still_power_cycles(connected, world, monkeypatch):
+    world.cores = list(M7_STOPPED)
+    real_read_back = winidea_adapter.RealWinIDEAAdapter._read_back
+    failures = iter([("error loading monitor", OSError("Error loading monitor"))])
+    monkeypatch.setattr(winidea_adapter.RealWinIDEAAdapter, "_read_back",
+                        lambda self, ic, cmgr: next(failures, None) or real_read_back(self, ic, cmgr))
+    switch = PowerSwitch(world)
+    connected.download(lambda p, m: None, CancelToken(), 600, power_cycle=switch)
+    order = [c for c in world.calls if c in ("power_cycle", "reset", "begin_program")]
+    assert order == ["begin_program", "power_cycle", "begin_program"]

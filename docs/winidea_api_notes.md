@@ -572,6 +572,8 @@ So a power cycle reaches the just-powered-on state about half the time from a ru
 
 Cancel was locked while `begin_program` ran (`Programming started; Cancel is locked`). The case "Switch Debugger stopped" is not in this bundle.
 
+**Decision (user, 2026-12-23): M7_0 and M7_RFE STOP is programmed at once**, whatever A53, SPT and BBE32EP show, with or without Switch Debugger: no power cycle, no reset (`ready_to_program`, also after each power cycle and in Tools > Check winIDEA cores). Evidence: round 9's passing flash (M7_0, M7_RFE, A53 STOP, SPT IDLE, BBE32EP RUN), every failing one had M7_RFE RUN; round 18 at 10:36 power-cycled in that state. Not yet observed through WFlash; a quick failure is retried with a power cycle (or a reset without Switch Debugger), as before.
+
 Switch Debugger (same round): `Off;Sensor;<id>` does not release a JTAG port; the box logs "Send Switch to Port N" for On and Off alike, and pressing the port by hand does not release it either. Only `Off_All;Sensor;_` does. The box connects one port at a time.
 
 ## Round 20: USB relay board of benches 1 and 4 (spike 18, 2026-11-12)
