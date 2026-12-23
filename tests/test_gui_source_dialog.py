@@ -203,7 +203,7 @@ def test_gui_source_ffi_shows_the_build_variant(qtbot, env, monkeypatch):
     assert [combo.itemText(i) for i in range(combo.count())] == [b.name for b in window.profile.builds]
     assert combo.currentText() == "stingray_3p5mb_no_HTSM"
     combo.setCurrentIndex(1)
-    assert dialog.ui.label_job.text() == "create_ffi_stingray_3p5mb, build"
+    assert dialog.ui.label_pipeline.text() == "job create_ffi_stingray_3p5mb, build"
     dialog.ui.lineEdit_repo.setText(str(env["tmp"]))  # From checked-out commit: the variant applies
     ok_button(dialog).click()
     assert window.settings.last_build[PROFILE_FILE] == "stingray_3p5mb"
@@ -359,12 +359,15 @@ def test_gui_source_local_refuses_a_missing_file(qtbot, env, tmp_path, monkeypat
     assert part.source == LOCAL and part.local_path == str(present)
 
 
-def test_gui_source_commit_page_shows_the_part_and_opens_checkout(qtbot, env, repo, monkeypatch):
+def test_gui_source_commit_page_shows_the_part_and_checks_out_inline(qtbot, env, repo, monkeypatch):
     window = open_window(qtbot, env)
     dialog = open_dialog(qtbot, window, "ffi")
     monkeypatch.setattr(source_dialog.QFileDialog, "getExistingDirectory", lambda *a, **k: str(repo))
     dialog.ui.pushButton_browseRepo.click()
     assert dialog.ui.lineEdit_repo.text() == str(repo)
+    # Browse reads the repository on the page itself: no Checkout popup any more.
+    qtbot.waitUntil(lambda: not dialog.busy() and dialog.ui.tableWidget_commits.rowCount() > 0, timeout=5000)
+    assert "main" in dialog.ui.label_checkoutState.text()
     ok_button(dialog).click()
     part = window.parts["ffi"]
     assert part.source == COMMIT and part.repo == str(repo)
@@ -372,24 +375,34 @@ def test_gui_source_commit_page_shows_the_part_and_opens_checkout(qtbot, env, re
                          capture_output=True, text=True).stdout.strip()
 
     dialog = open_dialog(qtbot, window, "ffi")
-    qtbot.waitUntil(lambda: dialog.ui.label_pipeline.text() == "\u2713 success", timeout=5000)
-    assert dialog.ui.label_branch.text() == "main"
-    assert dialog.ui.label_commit.text().startswith(sha[:8])
-    assert dialog.ui.label_job.text() == f"{FFI_JOB}, build"
+    qtbot.waitUntil(lambda: dialog.ui.label_pipeline.text().startswith("\u2713 success"), timeout=5000)
+    assert dialog.ui.label_pipeline.text() == f"\u2713 success \u00b7 job {FFI_JOB}, build"
     assert dialog.ui.label_pipeline.toolTip()  # the full status
-    dialog.ui.pushButton_checkout.click()
-    assert window.checkouts == [(part, Path(str(repo)))]
+    qtbot.waitUntil(lambda: not dialog.busy() and dialog.ui.tableWidget_commits.rowCount() > 0, timeout=5000)
+    assert dialog.ui.label_checkoutState.text().startswith(f"main \u00b7 {sha[:8]}")
+    refreshed = []
+    monkeypatch.setattr(part, "refresh_repo", lambda *a: refreshed.append(1))
+    dialog.ui.tableWidget_commits.selectRow(0)  # runs at once, the popup stays
+    with qtbot.waitSignal(dialog.checkout.checkedOut, timeout=5000):
+        dialog.ui.pushButton_checkout.click()
+    assert refreshed == [1]  # the part follows its repository's new commit
+    assert dialog.isVisible()
+    qtbot.waitUntil(lambda: not dialog.busy(), timeout=5000)
     dialog.reject()
 
 
-def test_gui_source_checkout_of_a_new_repository_applies_it_first(qtbot, env, repo):
+def test_gui_source_checkout_of_another_repository_does_not_change_the_part(qtbot, env, repo, monkeypatch):
     window = open_window(qtbot, env)
     dialog = open_dialog(qtbot, window, "bm")
     dialog.ui.lineEdit_repo.setText(str(repo))
-    dialog.ui.pushButton_checkout.click()
+    dialog.ui.lineEdit_repo.editingFinished.emit()
+    qtbot.waitUntil(lambda: not dialog.busy() and dialog.ui.tableWidget_commits.rowCount() > 0, timeout=5000)
     part = window.parts["bm"]
-    assert part.source == COMMIT and part.repo == str(repo)
-    assert window.checkouts == [(part, Path(str(repo)))]
+    dialog.ui.tableWidget_commits.selectRow(0)
+    with qtbot.waitSignal(dialog.checkout.checkedOut, timeout=5000):
+        dialog.ui.pushButton_checkout.click()
+    assert part.source != COMMIT  # the source changes only with OK
+    qtbot.waitUntil(lambda: not dialog.busy(), timeout=5000)
     dialog.reject()
 
 
@@ -500,3 +513,14 @@ def test_gui_source_local_page_has_no_build_variant(qtbot, env, tmp_path):
     assert not dialog.ui.widget_build.isVisible()  # opens on Local
     dialog.ui.pushButton_choiceCommit.click()
     assert dialog.ui.widget_build.isVisible()
+
+
+def test_gui_source_popup_is_as_tall_as_the_page_shown(qtbot, env):
+    window = open_window(qtbot, env)
+    dialog = open_dialog(qtbot, window, "ffi")
+    tall = dialog.height()  # From checked-out commit: the checkout list
+    dialog.ui.pushButton_choiceLocal.click()
+    short = dialog.height()
+    assert short < tall - 100  # no empty space under the file field
+    dialog.ui.pushButton_choiceCommit.click()
+    assert dialog.height() >= tall - 5

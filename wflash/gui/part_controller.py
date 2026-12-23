@@ -268,10 +268,6 @@ class PartController(QObject):
     def _save_manual(self) -> None:
         self.host.settings.part_manual[self.key()] = json.dumps(self.manual)
 
-    def open_checkout(self, *_args) -> None:
-        if self.repo and not self.host.flash_active() and not self.host._closing:
-            self.host.open_checkout_for(self, Path(self.repo))
-
     # -- queries ------------------------------------------------------------------------
     def busy(self) -> bool:
         return self.host._workers.is_running(self._repo_key) or self.host._workers.is_running(self._load_key)

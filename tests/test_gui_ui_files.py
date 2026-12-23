@@ -13,10 +13,9 @@ pytestmark = pytest.mark.gui
 GUI = Path(__file__).resolve().parents[1] / "wflash" / "gui"
 UI_FILES = {
     "main_window.ui": "ui_main_window.py",
-    "checkout_dialog.ui": "ui_checkout_dialog.py",
     "source_dialog.ui": "ui_source_dialog.py",
 }
-TOP_LEVEL = {"MainWindow", "CheckoutDialog", "SourceDialog"}
+TOP_LEVEL = {"MainWindow", "SourceDialog"}
 # <kind>_<what>, e.g. verticalLayout_gitlabBrowser, tableWidget_mapping.
 MEANINGFUL = re.compile(r"^[a-z][A-Za-z]*_[a-z][A-Za-z0-9]*$")
 
@@ -75,6 +74,12 @@ def test_gui_every_self_ui_reference_exists_in_a_ui_file():
     assert sorted(referenced - known) == []
 
 
+def test_gui_checkout_popup_is_gone():
+    # 2026-12-23: Checkout lives on the From checked-out commit page of the Choose… popup.
+    assert not (GUI / "checkout_dialog.ui").exists() and not (GUI / "ui_checkout_dialog.py").exists()
+    assert not {"label_branch", "label_commit", "label_job"} & set(ui_names(GUI / "source_dialog.ui"))
+
+
 def test_gui_old_widgets_are_gone():
     names = set(ui_names(GUI / "main_window.ui"))
     gone = {
@@ -107,7 +112,8 @@ def test_gui_source_dialog_widgets_exist():
     names = set(ui_names(GUI / "source_dialog.ui"))
     assert {"horizontalLayout_sourceChoice", "pushButton_choiceCommit", "pushButton_choiceManual", "pushButton_choiceLocal",
             "widget_build", "label_buildCaption", "comboBox_build", "stackedWidget_source", "page_commit", "lineEdit_repo",
-            "pushButton_browseRepo", "label_branch", "pushButton_checkout", "label_commit", "label_pipeline", "label_job",
+            "pushButton_browseRepo", "label_checkoutState", "label_pipeline", "comboBox_branch", "pushButton_fetch",
+            "tableWidget_commits", "pushButton_checkout", "label_checkoutStatus",
             "page_manual", "lineEdit_project", "radioButton_findRef", "radioButton_findCommit", "stackedWidget_find",
             "page_findRef", "comboBox_ref", "pushButton_refreshRefs", "page_findCommit", "lineEdit_commitHash",
             "pushButton_findCommit", "label_findResult", "tableWidget_jobs", "page_local", "lineEdit_localFile",

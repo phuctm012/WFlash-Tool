@@ -27,11 +27,9 @@ from wflash.core.profile import Profile, list_profiles, load_profile
 from wflash.core.settings import AppSettings, default_cache_dir, get_token, set_token
 from wflash.core.winidea_adapter import WinIDEAAdapter
 from wflash.gui.bench_strip import BenchStripMixin
-from wflash.gui.checkout_dialog import CheckoutDialog
 from wflash.gui.flash_mixin import FlashMixin
 from wflash.gui.log_panel import LogPanelMixin
 from wflash.gui.menu_actions import MenuActionsMixin
-from wflash.gui.part_controller import PartController
 from wflash.gui.part_rows import PartRowsMixin
 from wflash.gui.source_dialog import SourceDialogMixin
 from wflash.gui.style import apply_theme, repolish
@@ -97,10 +95,7 @@ class MainWindow(PartRowsMixin, SourceDialogMixin, FlashMixin, LogPanelMixin, Me
         self._parts_flashing = False
         # One popup each for the window's whole life, built here on the GUI thread: they are
         # never deleted while one of their workers could still report (threading rules 1, 4, 6).
-        self._checkout_part: PartController | None = None
-        self._checkout_dialog = CheckoutDialog(self)
-        self._checkout_dialog.checkedOut.connect(self._on_checked_out)
-        self._checkout_dialog.activity.connect(self._on_checkout_activity)
+        self._source_dialog.checkout.activity.connect(self._on_checkout_activity)
         self.ui.comboBox_profile.currentIndexChanged.connect(self._on_profile_selected)
         self.ui.pushButton_reloadProfiles.clicked.connect(self.reload_profiles)
         self._init_setting_tab()
@@ -155,8 +150,7 @@ class MainWindow(PartRowsMixin, SourceDialogMixin, FlashMixin, LogPanelMixin, Me
     # -- parts ------------------------------------------------------------------------
     def source_busy(self) -> bool:
         """A part, the Checkout popup or the Choose… popup is talking to GitLab or git."""
-        return (any(part.busy() for part in self.parts.values()) or self._checkout_dialog.busy()
-                or self._source_dialog.busy())
+        return any(part.busy() for part in self.parts.values()) or self._source_dialog.busy()
 
     def loaded_artifact_folders(self) -> list[Path]:
         """Every part's loaded download-folder entries: a part's load never prunes them."""
@@ -181,16 +175,6 @@ class MainWindow(PartRowsMixin, SourceDialogMixin, FlashMixin, LogPanelMixin, Me
             self._parts_flashing = flashing  # first: set_flashing may redraw, which comes back here
             for part in self.parts.values():
                 part.set_flashing(flashing)
-
-    def open_checkout_for(self, part: PartController, path: Path) -> None:
-        self._checkout_part = part
-        self._checkout_dialog.prepare(path, part.full_project(), part.label)
-        self._checkout_dialog.open()  # window-modal: nothing else can start while it is open
-
-    def _on_checked_out(self) -> None:
-        part = self._checkout_part
-        if part is not None and not self._closing:
-            part.refresh_repo()
 
     def _on_part_progress(self, percent, text: str) -> None:
         if self._closing:
@@ -453,7 +437,6 @@ class MainWindow(PartRowsMixin, SourceDialogMixin, FlashMixin, LogPanelMixin, Me
         self._source_dialog.abort_for_close()
         for part in self.parts.values():
             part.abort()
-        self._checkout_dialog.abort_for_close()
         flash_key = self._flash_key
         # The wait pumps events: lock the UI so no modal dialog (Preferences, file dialogs)
         # can open nested inside it and break the bound.
@@ -475,9 +458,8 @@ class MainWindow(PartRowsMixin, SourceDialogMixin, FlashMixin, LogPanelMixin, Me
                     "The flash did not stop in time. winIDEA may still be writing the file list or "
                     "programming — check the download/symbol file list in winIDEA before flashing again.",
                 )
-        for dialog in (self._source_dialog, self._checkout_dialog):
-            if dialog.isVisible():
-                dialog.reject()  # their workers were cancelled and waited for above
+        if self._source_dialog.isVisible():
+            self._source_dialog.reject()  # its workers were cancelled and waited for above
         exc, self._flash_error_during_close = self._flash_error_during_close, None
         if exc is not None:
             # _on_flash_failed only stored it (no dialogs while closing); record it now.
