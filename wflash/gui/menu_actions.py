@@ -36,7 +36,7 @@ from wflash.core.flash_history import history_path
 from wflash.core.flash_workflow import restore_file_list
 from wflash.core.gitlab_url import project_path, split_gitlab_url
 from wflash.core.logging_setup import default_log_dir, get_logger
-from wflash.core.winidea_adapter import just_powered_on_text
+from wflash.core.winidea_adapter import ready_to_program_text
 from wflash.gui.style import RESOURCES_DIR, app_icon
 from wflash.gui.workers import WorkerContext
 
@@ -153,8 +153,9 @@ class MenuActionsMixin:
         if self._closing:
             return
         summary = ", ".join(f"{name} {text}" for name, text in states)
-        if just_powered_on_text([text for _name, text in states]):
-            log.info("winIDEA cores: %s. ECU just powered on: ready to flash.", summary)
+        ready = ready_to_program_text(list(states))
+        if ready:
+            log.info("winIDEA cores: %s. %s: ready to flash.", summary, ready)
         elif any(text.upper() == "NOT ACCESSIBLE" for _name, text in states):
             log.warning("winIDEA cores: %s. Power-cycle the ECU (Tools > Power-cycle ECU) before flashing.", summary)
         else:

@@ -164,7 +164,7 @@ POWER_ON_WAIT_S = 5.0
 MAX_POWER_CYCLES = 3
 CORE_HINT = (
     "Nothing was written to the flash. Turn the ECU power off and on (Tools > Power-cycle ECU), check that "
-    "winIDEA's Session Explorer shows M7_0 and M7_RFE STOP and no core RUN, then flash again."
+    "winIDEA's Session Explorer shows M7_0 and M7_RFE STOP, then flash again."
 )
 
 
@@ -180,6 +180,39 @@ def just_powered_on_text(texts: list[str]) -> bool:
     """The same test on status_string() values (Tools > Check winIDEA cores)."""
     upper = [t.strip().upper() for t in texts]
     return bool(upper) and "STOP" in upper and all(t in ("STOP", "NOT ACCESSIBLE") for t in upper)
+
+
+# User decision (2026-12-23): M7_0 and M7_RFE both STOP is programmed at once, whatever the other cores show,
+# without a power cycle or a reset. Round 9: the passing flash had M7_0, M7_RFE, A53 STOP, SPT IDLE, BBE32EP
+# RUN, and every failing one had M7_RFE RUN; round 18 (10:36) power-cycled in that state although it did not
+# need to. A quick failure here has never erased anything and is retried with a power cycle, as before.
+READY_CORES = ("M7_0", "M7_RFE")
+
+
+def m7_cores_stopped(names: list[str], stopped: list[bool]) -> bool:
+    """True when every core of READY_CORES is listed and STOP."""
+    seen = {name.strip().upper(): is_stopped for name, is_stopped in zip(names, stopped)}
+    return all(seen.get(core) is True for core in READY_CORES)
+
+
+def ready_to_program(states: list[tuple[str, int]], stopped: int = CORE_STOPPED,
+                     inaccessible: int = CORE_INACCESSIBLE) -> str:
+    """Why the cores can be programmed at once ("" when they cannot): (name, status) per core."""
+    statuses = [status for _name, status in states]
+    if just_powered_on(statuses, stopped, inaccessible):
+        return "ECU just powered on"
+    if m7_cores_stopped([name for name, _s in states], [status == stopped for status in statuses]):
+        return "M7_0 and M7_RFE STOP"
+    return ""
+
+
+def ready_to_program_text(states: list[tuple[str, str]]) -> str:
+    """The same test on status_string() values (Tools > Check winIDEA cores)."""
+    if just_powered_on_text([text for _name, text in states]):
+        return "ECU just powered on"
+    if m7_cores_stopped([name for name, _t in states], [text.strip().upper() == "STOP" for _n, text in states]):
+        return "M7_0 and M7_RFE STOP"
+    return ""
 
 
 def inaccessible_cores_error(names: list[str]) -> FlashError:
@@ -549,41 +582,42 @@ class RealWinIDEAAdapter:
             log.warning("Flash cancelled before programming started; nothing was written")
             raise CancelledError("Flash cancelled", hint="Nothing was written to the flash.")
 
-    def _power_on_state(self, ic, cmgr, default_core_lost: list | None = None) -> tuple[bool, str]:
-        """(just powered on, summary of the core states); (False, "") when they cannot be read.
+    def _power_on_state(self, ic, cmgr, default_core_lost: list | None = None) -> tuple[str, str]:
+        """(why it can be programmed at once or "", summary of the core states); ("", "") when they cannot
+        be read. Ready: the just-powered-on state (round 16) or M7_0 and M7_RFE STOP (user, 2026-12-23).
 
         `default_core_lost`, when given, receives True when the first core (M7_0) is NOT ACCESSIBLE.
         """
         try:
             states = self._core_states(ic, cmgr)
         except Exception:
-            return False, ""  # _inaccessible_cores reads again and reports it
+            return "", ""  # _inaccessible_cores reads again and reports it
         stopped = getattr(ic, "EStatus_Core_stStopped", CORE_STOPPED)
         inaccessible = getattr(ic, "EStatus_Core_stInaccessible", CORE_INACCESSIBLE)
         summary = ", ".join(f"{name} {text}" for name, _status, text in states)
         if default_core_lost is not None:
             default_core_lost[:] = [bool(states) and states[0][1] == inaccessible]
-        return just_powered_on([status for _name, status, _text in states], stopped, inaccessible), summary
+        return ready_to_program([(name, status) for name, status, _text in states], stopped, inaccessible), summary
 
     def _just_powered_on(self, ic, cmgr) -> bool:
-        fresh, summary = self._power_on_state(ic, cmgr)
-        if fresh:
-            log.info("Cores before programming: %s. ECU just powered on: programming without a reset", summary)
-        return fresh
+        ready, summary = self._power_on_state(ic, cmgr)
+        if ready:
+            log.info("Cores before programming: %s. %s: programming without a reset", summary, ready)
+        return bool(ready)
 
     def _prepare_by_power(self, ic, cmgr, resets_left: int, retry: bool, power_cycle: Callable[[], None],
                           progress: ProgressCallback) -> int:
-        """Switch Debugger on (B1, user 2026-11-12): program at once right after power on, else power-cycle
-        the ECU first. A retry always power-cycles: a reset there starts the firmware (round 16).
+        """Switch Debugger on (B1, user 2026-11-12): program at once right after power on or with M7_0 and
+        M7_RFE STOP (user 2026-12-23), else power-cycle the ECU first. A retry always power-cycles: a reset there starts the firmware (round 16).
 
         When the cores do not show the just-powered-on state after a power cycle, it power-cycles again
         (round 18), within MAX_POWER_CYCLES for this press of Flash, and then refuses: nothing is written.
         It never resets. Returns `resets_left` unchanged.
         """
         if not retry:
-            fresh, summary = self._power_on_state(ic, cmgr)
-            if fresh:
-                log.info("Cores before programming: %s. ECU just powered on: programming without a reset", summary)
+            ready, summary = self._power_on_state(ic, cmgr)
+            if ready:
+                log.info("Cores before programming: %s. %s: programming without a power cycle", summary, ready)
                 return resets_left
             log.info("Cores before programming: %s. Power-cycling the ECU first", summary or "unreadable")
         else:
@@ -598,8 +632,8 @@ class RealWinIDEAAdapter:
             lost = [False]
             while True:
                 self._check_cancel()
-                fresh, summary = self._power_on_state(ic, cmgr, lost)
-                if fresh:
+                ready, summary = self._power_on_state(ic, cmgr, lost)
+                if ready:
                     log.info("Cores after power cycle %d of %d: %s. Programming without a reset",
                              used, MAX_POWER_CYCLES, summary)
                     return resets_left

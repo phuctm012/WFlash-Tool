@@ -913,3 +913,17 @@ Không ghi flash. Chạy `python main.py` từ nhánh `feat/ui-polish` (hoặc t
 7. **Trang Local** không có Build variant, và popup co lại vừa trang (không còn khoảng trống lớn). Quay lại From checked-out commit: popup cao lại và Build variant hiện lại (FFI).
 
 Gửi lại: ảnh tab Flash (sáng và tối, View → Dark mode) có một dòng đang tải, ảnh dải bench ở ba màu, ảnh popup Choose… ở trang commit và trang Local.
+
+## Vòng 26: M7_0 và M7_RFE STOP thì nạp ngay
+
+Quyết định của user (2026-12-23): bấm Flash mà M7_0 và M7_RFE đều STOP thì WFlash nạp luôn, các core khác (A53, SPT, BBE32EP) ở trạng thái nào cũng được. Không tắt/bật nguồn (khi bật Bench power) và không reset (khi tắt). Trước đây WFlash chỉ nạp ngay ở trạng thái vừa bật nguồn (mọi core STOP hoặc NOT ACCESSIBLE). Mới chạy trên macOS với fake.
+
+⚠️ **(FLASH) Bước 2 ghi flash.** Cơ sở: ở Round 9, lần flash đạt có đúng trạng thái này (M7_0, M7_RFE, A53 STOP, SPT IDLE, BBE32EP RUN), còn mọi lần hỏng đều có M7_RFE RUN; lệnh nạp `begin_program` và phần đọc lại sau khi nạp không đổi. Rủi ro: nếu trạng thái này vẫn hỏng thì thường hỏng nhanh (`Error loading monitor`, dưới 30 s), chưa xoá gì, và WFlash tự thử lại sau khi tắt/bật nguồn (hoặc reset). Một lần hỏng chậm (sau `ERASING`) chưa từng thấy ở trạng thái này nhưng không loại trừ được: flash có thể trống. Khôi phục: tắt/bật nguồn ECU, rồi Debug → Download bấm tay trong winIDEA.
+
+Trên Bench 2: trước khi Flash, ECU phải đang có nguồn (Relay 2 trong Switch Debugger là OFF/trắng), vì Switch Debugger chỉ đảo relay.
+
+1. Đưa ECU về trạng thái M7_0 và M7_RFE STOP còn core khác RUN: ví dụ flash một lần với **Run after reset** tắt, hoặc trong winIDEA bấm Stop cho M7_0 và M7_RFE. **Tools → Check winIDEA cores** phải ghi `M7_0 and M7_RFE STOP: ready to flash.`
+2. **(FLASH)** Bấm Flash. Mong đợi trong log: `Cores before programming: … M7_0 and M7_RFE STOP: programming without a power cycle` (hoặc `… without a reset` khi tắt Bench power), không có dòng `Switch Debugger: power`, không có `CDebugFacade.reset (before programming)`, `begin_program` khoảng 100 s, Done, ECU chạy.
+3. Khi M7_RFE RUN: Flash vẫn tắt/bật nguồn trước như Vòng 18–19.
+
+Gửi lại: debug bundle của bước 2 và 3.

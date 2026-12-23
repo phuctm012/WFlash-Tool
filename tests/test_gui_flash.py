@@ -5,6 +5,7 @@ ticked (tests/gui_stubs.parts_settings). Nothing is rolled back: a failure leave
 the list WFlash wrote, and the error's hint says so (KEPT_HINT).
 """
 import csv
+import logging
 import threading
 from types import SimpleNamespace
 
@@ -425,3 +426,15 @@ def test_gui_failed_flash_shows_the_error_with_its_hint_only(env, qtbot):
     title, text = env.shown[0]
     assert title == "WFlash error" and KEPT_HINT.strip() in text
     assert "download" not in env.adapter.calls  # a wrong read-back is never flashed
+
+
+def test_gui_check_cores_says_ready_when_m7_cores_are_stopped(env, qtbot, caplog):
+    class StoppedCores(FakeWinIDEAAdapter):
+        def core_states(self):
+            return [("M7_0", "STOP"), ("M7_RFE", "STOP"), ("A53", "RUN"), ("SPT", "IDLE"), ("BBE32EP", "RUN")]
+
+    w = env.make(StoppedCores(workspace=str(env.workspace), download_seconds=0.05))
+    with caplog.at_level(logging.INFO):
+        w.check_winidea_cores()
+        qtbot.waitUntil(lambda: not w.tools_busy(), timeout=3000)
+    assert any("M7_0 and M7_RFE STOP: ready to flash." in r.getMessage() for r in caplog.records)

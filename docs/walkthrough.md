@@ -2190,3 +2190,19 @@ Sau khi dùng thử luồng mỗi part một dòng trên Windows, user gom một
 
 - Chỉ trên macOS với fake adapter: `pytest -q` 670 passed; `pytest -k thread` 50 passed; `tools/stress_test.py` STRESS_RESULT=PASS (695 checkpoint, 0 cảnh báo threading); `python main.py --adapter fake` mở được (thoát bằng timeout, exit 124). Ảnh chụp offscreen của tab Flash (sáng, tối) và popup Choose… (trang commit, trang Local) đã xem: Choose… đủ chữ, màu ô đúng ở cả hai theme, trang Local co lại vừa nội dung.
 - **Chưa thấy trên Windows**: vạch accent của Windows 11 có thật sự mất với QSS `item:selected` không; độ rộng cột Choose… ở 125–150 % scaling; nút Load hai dòng; màu nút bench dưới style windows11. Tất cả nằm trong Vòng 25.
+
+## Phase 5.2: M7_0 và M7_RFE STOP thì nạp ngay, không tắt/bật nguồn
+
+User (2026-12-23): sau khi bấm Flash, nếu M7_0 STOP và M7_RFE STOP thì flash luôn, không cần power cycle. Trước đó WFlash chỉ nạp ngay ở trạng thái vừa bật nguồn (mọi core STOP hoặc NOT ACCESSIBLE, Round 16); mọi trạng thái khác, kể cả khi hai core M7 đều STOP mà A53 hay BBE32EP RUN, đều bị tắt/bật nguồn (Bench power bật) hoặc reset khi có core NOT ACCESSIBLE (Bench power tắt). Bằng chứng ủng hộ: ở Round 9, lần flash đạt có M7_0, M7_RFE, A53 STOP, SPT IDLE, BBE32EP RUN, còn mọi lần hỏng đều có M7_RFE RUN; ở Round 18 lúc 10:36 WFlash đã tắt/bật nguồn ở đúng trạng thái này. Quy tắc mới áp dụng ở cả hai đường (có và không có Bench power), cả sau mỗi lần tắt/bật nguồn, và trong Tools → Check winIDEA cores. Lần thử lại sau một lỗi nhanh vẫn tắt/bật nguồn hoặc reset như cũ.
+
+### Thay đổi
+
+- **`wflash/core/winidea_adapter.py`**: `READY_CORES`, `m7_cores_stopped`, `ready_to_program` và `ready_to_program_text` (trả lý do: "ECU just powered on" hoặc "M7_0 and M7_RFE STOP", rỗng khi phải chuẩn bị); `_power_on_state` dùng `ready_to_program`, nên `_prepare_cores` không reset và `_prepare_by_power` không tắt/bật nguồn ở trạng thái đó; log ghi lý do. `CORE_HINT` bỏ "no core RUN".
+- **`wflash/gui/menu_actions.py`**: Tools → Check winIDEA cores ghi `M7_0 and M7_RFE STOP: ready to flash.`
+- **Test**: `tests/test_real_adapter.py` (bảng `ready_to_program`; Bench power: nạp ngay, không tắt/bật nguồn; không Bench power: không reset dù A53 NOT ACCESSIBLE; sau một lần tắt/bật nguồn chấp nhận trạng thái này; thử lại vẫn tắt/bật nguồn), `tests/test_gui_flash.py` (chữ của Check winIDEA cores).
+- **Tài liệu**: `CLAUDE.md`, `docs/winidea_api_notes.md` (quyết định và bằng chứng), `docs/windows_test_guide.md` (Vòng 26, có bước ghi flash kèm cơ sở, rủi ro, cách khôi phục).
+
+### Đã kiểm tra
+
+- Chỉ trên macOS với `tests/fake_isystem.py` và fake adapter: các test mới hỏng khi bỏ phần sửa (14 failed) và xanh khi có; `pytest -q` 684 passed; `pytest -k thread` 50 passed; `tools/stress_test.py` STRESS_RESULT=PASS (694 checkpoint, 0 cảnh báo threading); `python main.py --adapter fake` mở được (exit 124 do timeout).
+- **Chưa chạy trên ECU**: `begin_program` qua WFlash ở trạng thái M7_0, M7_RFE STOP còn core khác RUN, không reset và không tắt/bật nguồn ngay trước đó. Vòng 26.
